@@ -1,0 +1,695 @@
+{%- comment -%}
+  OmniPromo • Product Multi-Discount Promotion Block
+  Supports displaying ALL applicable discount types together without overwriting:
+  - Tiered Discount Widget (Quantity Break Cards)
+  - Combined Milestone Discount Widget
+  - Single & Multiple Order Discounts / "Order Doubler" (Abercrombie Black Pills / Voucher Cards)
+{%- endcomment -%}
+
+{%- liquid
+  assign block_settings = block.settings
+  assign current_variant = product.selected_or_first_available_variant
+  assign promo_type = product.metafields.custom.discount_promo_type.value | default: 'none' | downcase | strip
+  assign min_spend = product.metafields.custom.discount_min_spend.value | strip
+  assign discount_percent = product.metafields.custom.discount_percent.value | default: 0 | plus: 0
+  assign discount_title = product.metafields.custom.discount_title.value
+  assign discount_color = product.metafields.custom.discount_color.value | default: '#009fe3'
+  assign discount_list = product.metafields.custom.discount_list.value
+  assign discount_mode = product.metafields.custom.discount_mode.value | default: 'live'
+
+  # Test mode vs Live mode check
+  assign is_test_mode = false
+  if discount_mode == 'test'
+    assign is_test_mode = true
+  endif
+
+  # Disabled check: if discount_mode == 'disabled', force disabled
+  # Rule: Test mode discounts must NEVER appear on the customer storefront
+  assign is_disabled = false
+  if discount_mode == 'disabled'
+    assign is_disabled = true
+  elsif discount_mode == 'test' and request.design_mode != true
+    assign is_disabled = true
+  endif
+
+  # Is visitor inside Shopify Theme Customizer?
+  assign is_design_mode = false
+  if request.design_mode
+    assign is_design_mode = true
+  endif
+
+  # Style settings from Theme Editor + Offer Display Config (shop.metafields.omnipromo.display_config)
+  assign display_cfg = shop.metafields.omnipromo.display_config.value
+  assign order_promo_style = block_settings.order_promo_style | default: 'pill'
+  assign pill_bg = block_settings.pill_bg_color | default: '#121212'
+  assign pill_text = block_settings.pill_text_color | default: '#ffffff'
+  assign pill_highlight = block_settings.pill_highlight_color | default: '#00ff66'
+  assign pad_top = block_settings.padding_top | default: 0
+  assign pad_bottom = block_settings.padding_bottom | default: 12
+  assign cfg_banner_visible = true
+  assign cfg_widget_title = ''
+  assign cfg_widget_subtitle = ''
+  assign cfg_badge_text = ''
+
+  if display_cfg != blank
+    if display_cfg.displayStyle != blank
+      assign order_promo_style = display_cfg.displayStyle
+    endif
+    if display_cfg.accentColor != blank
+      assign discount_color = display_cfg.accentColor
+    endif
+    if display_cfg.pillBgColor != blank
+      assign pill_bg = display_cfg.pillBgColor
+    endif
+    if display_cfg.pillTextColor != blank
+      assign pill_text = display_cfg.pillTextColor
+    endif
+    if display_cfg.pillHighlightColor != blank
+      assign pill_highlight = display_cfg.pillHighlightColor
+    endif
+    if display_cfg.paddingTop != blank
+      assign pad_top = display_cfg.paddingTop | plus: 0
+    endif
+    if display_cfg.paddingBottom != blank
+      assign pad_bottom = display_cfg.paddingBottom | plus: 0
+    endif
+    if display_cfg.widgetTitle != blank
+      assign cfg_widget_title = display_cfg.widgetTitle
+    endif
+    if display_cfg.widgetSubtitle != blank
+      assign cfg_widget_subtitle = display_cfg.widgetSubtitle
+    endif
+    if display_cfg.badgeText != blank
+      assign cfg_badge_text = display_cfg.badgeText
+    endif
+    if display_cfg.bannerVisible == false
+      assign cfg_banner_visible = false
+    endif
+    if display_cfg.enabledPages != blank and display_cfg.enabledPages.product == false
+      assign cfg_banner_visible = false
+    endif
+    if display_cfg.whereToShow == 'selected' and display_cfg.selectedProductIds != blank and display_cfg.selectedProductIds.size > 0
+      assign prod_gid_str = 'gid://shopify/Product/' | append: product.id
+      assign prod_id_str = product.id | append: ''
+      assign match_selected_prod = false
+      for sel_id in display_cfg.selectedProductIds
+        assign sel_str = sel_id | append: ''
+        if sel_str == prod_gid_str or sel_str == prod_id_str
+          assign match_selected_prod = true
+          break
+        endif
+      endfor
+      if match_selected_prod == false
+        assign cfg_banner_visible = false
+      endif
+    elsif display_cfg.whereToShow == 'collection' and display_cfg.targetCollectionHandle != blank
+      assign match_col = false
+      for col in product.collections
+        if col.handle == display_cfg.targetCollectionHandle
+          assign match_col = true
+          break
+        endif
+      endfor
+      if match_col == false
+        assign cfg_banner_visible = false
+      endif
+    endif
+  endif
+
+  # Detection flags - independent, NEVER mutually exclusive!
+  assign show_tiered_promo = false
+  assign show_combined_promo = false
+  assign show_order_promo = false
+  assign order_discounts_count = 0
+
+  # 1. Analyze discount_list (if present and product is not explicitly disabled)
+  if is_disabled == false and discount_list != blank and discount_list.size > 0
+    for disc in discount_list
+      if disc.status == 'disabled' or disc.status == 'EXPIRED' or disc.status == 'draft' or disc.status == 'Draft' or disc.status == 'TEST_MODE' or disc.mode == 'test'
+        continue
+      endif
+      assign disc_pct = disc.percent | default: 0 | plus: 0
+      if disc_pct > 0
+        assign d_type = disc.promoType | downcase | strip
+        assign d_title = disc.title | downcase
+        assign d_min = disc.minRequirement | default: disc.min_spend | downcase
+
+        assign is_this_tiered = false
+        if d_type == 'tiered' or d_title contains 'tiered' or d_title contains 'beli banyak' or d_title contains 'buy more' or d_min contains 'item' or d_min contains 'koper' or d_min contains 'pcs'
+          assign is_this_tiered = true
+          assign show_tiered_promo = true
+          assign tiered_promo_percent = disc_pct
+          assign tiered_promo_title = disc.title
+        endif
+
+        assign is_this_combined = false
+        if d_type == 'combined' or d_title contains 'combined' or d_title contains 'milestone'
+          assign is_this_combined = true
+          assign show_combined_promo = true
+        endif
+
+        if is_this_tiered == false and is_this_combined == false
+          assign show_order_promo = true
+          assign order_discounts_count = order_discounts_count | plus: 1
+        endif
+      endif
+    endfor
+  endif
+
+  # 2. Check from product metafield promo_type & tags (only if discount_percent > 0 and not disabled)
+  if is_disabled == false and discount_percent > 0
+    if promo_type contains 'tiered' or promo_type contains 'buy-more'
+      assign show_tiered_promo = true
+    endif
+    if promo_type contains 'combined' or promo_type contains 'milestone'
+      assign show_combined_promo = true
+    endif
+    if promo_type contains 'order'
+      assign show_order_promo = true
+    endif
+
+    # Check tags
+    for tag in product.tags
+      assign clean_tag = tag | downcase | strip
+      if clean_tag == 'tiered-promo' or clean_tag == 'tiered-discount' or clean_tag == 'promo-tiered' or clean_tag == 'buy-more-save-more'
+        assign show_tiered_promo = true
+      elsif clean_tag == 'combined-promo' or clean_tag == 'combined-discount' or clean_tag == 'promo-combined' or clean_tag == 'spend-save' or clean_tag == 'combined' or clean_tag contains 'milestone'
+        assign show_combined_promo = true
+      elsif clean_tag == 'order-discount' or clean_tag == 'order-promo'
+        assign show_order_promo = true
+      endif
+    endfor
+
+    # Check min_spend for tiered keywords
+    assign min_spend_lower = min_spend | downcase
+    if min_spend_lower contains 'item' or min_spend_lower contains 'koper' or min_spend_lower contains 'pcs' or min_spend_lower contains 'qty'
+      assign show_tiered_promo = true
+    endif
+  endif
+
+  # 3. Global Storewide Fallback (ONLY active when global promo is explicitly set and > 0%)
+  assign global_promo_type = shop.metafields.custom.global_promo_type.value | downcase | strip
+  assign global_promo_percent = shop.metafields.custom.global_discount_percent.value | default: 0 | plus: 0
+  assign global_promo_title_val = shop.metafields.custom.global_promo_title.value
+  assign global_promo_min_val = shop.metafields.custom.global_min_spend.value | default: 'Tanpa minimal'
+
+  # Global Storewide Fallback: render live storewide promo even if a product still has stale discount_mode == 'disabled'
+  assign allow_global_fallback = false
+  if is_disabled == false or discount_mode == 'disabled'
+    assign allow_global_fallback = true
+  endif
+  if allow_global_fallback and global_promo_percent > 0 and global_promo_type != 'none' and global_promo_type != blank
+    if show_order_promo == false and global_promo_type contains 'order'
+      assign show_order_promo = true
+      assign discount_percent = global_promo_percent
+      assign discount_title = global_promo_title_val | default: 'Order Discount'
+      assign min_spend = global_promo_min_val
+    endif
+
+    if show_tiered_promo == false and global_promo_type contains 'tiered'
+      assign show_tiered_promo = true
+    endif
+
+    if show_combined_promo == false
+      if global_promo_type contains 'combined' or global_promo_type contains 'milestone'
+        assign show_combined_promo = true
+      endif
+    endif
+  endif
+
+  # Sanity Guard: Order promo must have percent > 0 or at least 1 order discount in discount_list
+  if show_order_promo
+    if discount_percent <= 0 and order_discounts_count == 0
+      assign show_order_promo = false
+    endif
+  endif
+
+  # Fallback for preview / demo when inside Shopify Theme Editor and no discount is set
+  if show_tiered_promo == false and show_combined_promo == false and show_order_promo == false and request.design_mode
+    assign show_order_promo = true
+    assign discount_percent = 20
+  endif
+-%}
+
+{%- assign should_render_block = false -%}
+{%- if cfg_banner_visible -%}
+  {%- if show_tiered_promo or show_combined_promo or show_order_promo -%}
+    {%- assign should_render_block = true -%}
+  {%- endif -%}
+{%- endif -%}
+
+{%- if should_render_block -%}
+<div
+  class="omnipromo-pdp-block-wrapper {% if is_test_mode %}omnipromo-mode-test{% else %}omnipromo-mode-live{% endif %}{% if is_design_mode %} omnipromo-test-authorized{% endif %}"
+  data-discount-mode="{{ discount_mode }}"
+  {{ block.shopify_attributes }}
+  style="
+    width: 100%;
+    box-sizing: border-box;
+    padding-top: {{ pad_top }}px;
+    padding-bottom: {{ pad_bottom }}px;
+    --pill-bg: {{ pill_bg }};
+    --pill-text: {{ pill_text }};
+    --pill-highlight: {{ pill_highlight }};
+  "
+>
+  <div class="omnipromo-multi-discount-stack">
+    {%- comment -%} Test Mode Indicator Badge (Only shown to authorized preview / tester) {%- endcomment -%}
+    {%- if is_test_mode -%}
+      <div 
+        id="omnipromo-test-indicator-{{ block.id | default: section.id }}" 
+        class="omnipromo-test-pill" 
+        style="{% unless is_design_mode %}display: none;{% endunless %} margin-bottom: 8px; padding: 5px 12px; background: #fef3c7; border: 1px solid #f59e0b; border-radius: 6px; font-size: 11.5px; font-weight: 600; color: #92400e; display: {% if is_design_mode %}inline-flex{% else %}none{% endif %}; align-items: center; gap: 6px; width: fit-content;"
+      >
+        <span>🔒</span>
+        <span>Mode Uji (Hanya terlihat saat pratinjau / tester)</span>
+      </div>
+    {%- endif -%}
+
+    {%- comment -%} 1. ORDER DISCOUNTS STACK (Never overlaps, vertically stacked one below another) {%- endcomment -%}
+    {%- if show_order_promo -%}
+      <div class="omnipromo-stack-section omnipromo-stack--order">
+        <div 
+          class="omnipromo-order-discounts-stack" 
+          id="omnipromo-order-stack-{{ block.id | default: section.id }}"
+          data-product-id="{{ product.id }}"
+        >
+          {%- if order_discounts_count > 0 -%}
+            {%- for item in discount_list -%}
+              {%- if item.status == 'disabled' or item.status == 'EXPIRED' or item.status == 'draft' or item.status == 'Draft' or item.status == 'TEST_MODE' or item.mode == 'test' -%}
+                {%- continue -%}
+              {%- endif -%}
+              {%- assign item_pct = item.percent | default: 0 | plus: 0 -%}
+              {%- if item_pct <= 0 -%}
+                {%- continue -%}
+              {%- endif -%}
+              {%- assign item_type = item.promoType | downcase | strip -%}
+              {%- assign item_title_lower = item.title | downcase -%}
+              {%- assign item_min_lower = item.minRequirement | default: item.min_spend | downcase -%}
+
+              {%- assign is_item_tiered = false -%}
+              {%- if item_type == 'tiered' or item_title_lower contains 'tiered' or item_title_lower contains 'beli banyak' or item_title_lower contains 'buy more' or item_min_lower contains 'item' or item_min_lower contains 'koper' or item_min_lower contains 'pcs' -%}
+                {%- assign is_item_tiered = true -%}
+              {%- endif -%}
+
+              {%- assign is_item_combined = false -%}
+              {%- if item_type == 'combined' or item_title_lower contains 'combined' or item_title_lower contains 'milestone' -%}
+                {%- assign is_item_combined = true -%}
+              {%- endif -%}
+
+              {%- if is_item_tiered == false and is_item_combined == false -%}
+                {%- assign item_pct = item.percent | default: discount_percent -%}
+                {%- assign item_title = item.title | default: discount_title -%}
+                {%- if forloop.first and cfg_widget_title != blank -%}
+                  {%- assign item_title = cfg_widget_title -%}
+                {%- endif -%}
+                {%- assign item_min = item.minRequirement | default: item.min_spend | default: min_spend -%}
+
+                {%- if order_promo_style == 'voucher' -%}
+                  <!-- Voucher Card Style -->
+                  <div 
+                    class="omnipromo-promo-box" 
+                    style="--omnipromo-accent: {{ discount_color }}; border-left-color: {{ discount_color }} !important;"
+                  >
+                    <div class="omnipromo-voucher-card">
+                      <div class="omnipromo-badge-col">
+                        <span class="omnipromo-discount-badge" style="background-color: {{ discount_color }} !important; box-shadow: 0 1px 2px {{ discount_color }}40 !important;">
+                          <svg class="omnipromo-badge-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                            <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+                            <circle cx="7" cy="7" r="1.5" fill="currentColor"></circle>
+                          </svg>
+                          <span>{% if forloop.first and cfg_badge_text != blank %}{{ cfg_badge_text }}{% else %}{{ item_pct }}% OFF{% endif %}</span>
+                        </span>
+                      </div>
+                      <div class="omnipromo-details-col">
+                        <div class="omnipromo-title-line">
+                          <span class="omnipromo-voucher-title">{{ item_title | default: 'Diskon Pesanan' }}</span>
+                          <span class="omnipromo-auto-tag">Diskon Otomatis</span>
+                        </div>
+                        <div class="omnipromo-desc-line">
+                          {% if forloop.first and cfg_widget_subtitle != blank %}
+                            {{ cfg_widget_subtitle }}
+                          {% elsif item_min and item_min != '' and item_min != 'Tanpa minimal' %}
+                            Min. belanja <strong>{{ item_min }}</strong> • Terpotong otomatis saat checkout
+                          {% else %}
+                            <strong>Tanpa minimum belanja</strong> • Terpotong otomatis saat checkout
+                          {% endif %}
+                        </div>
+                      </div>
+                    </div>
+                  </div>
+                {%- else -%}
+                  <!-- Abercrombie Black Pill Style (Matching User Screenshot) -->
+                  <div class="omnipromo-abercrombie-pill">
+                    <svg class="omnipromo-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                      <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+                      <circle cx="7" cy="7" r="1.5" fill="currentColor"></circle>
+                    </svg>
+                    <span class="omnipromo-pill-text">
+                      Get <span class="omnipromo-pill-highlight">{{ item_pct }}%</span> off your order
+                    </span>
+                  </div>
+                {%- endif -%}
+              {%- endif -%}
+            {%- endfor -%}
+
+          {%- else -%}
+            {%- comment -%} Single Order Discount Fallback {%- endcomment -%}
+            {%- if order_promo_style == 'voucher' -%}
+              <!-- Voucher Card Style -->
+              <div 
+                class="omnipromo-promo-box" 
+                id="omnipromo-compact-pill"
+                data-product-id="{{ product.id }}"
+                data-discount-percent="{{ discount_percent }}"
+                style="--omnipromo-accent: {{ discount_color }}; border-left-color: {{ discount_color }} !important;"
+              >
+                <div class="omnipromo-voucher-card">
+                  <div class="omnipromo-badge-col">
+                    <span class="omnipromo-discount-badge" style="background-color: {{ discount_color }} !important; box-shadow: 0 1px 2px {{ discount_color }}40 !important;">
+                      <svg class="omnipromo-badge-svg" width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+                        <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+                        <circle cx="7" cy="7" r="1.5" fill="currentColor"></circle>
+                      </svg>
+                      <span id="omnipromo-badge-val">{% if cfg_badge_text != blank %}{{ cfg_badge_text }}{% else %}{{ discount_percent }}% OFF{% endif %}</span>
+                    </span>
+                  </div>
+                  <div class="omnipromo-details-col">
+                    <div class="omnipromo-title-line">
+                      <span class="omnipromo-voucher-title" id="omnipromo-title-val">{% if cfg_widget_title != blank %}{{ cfg_widget_title }}{% else %}{{ discount_title | default: 'Diskon Pesanan' }}{% endif %}</span>
+                      <span class="omnipromo-auto-tag">Diskon Otomatis</span>
+                    </div>
+                    <div class="omnipromo-desc-line" id="omnipromo-desc-line-wrap">
+                      {% if cfg_widget_subtitle != blank %}
+                        {{ cfg_widget_subtitle }}
+                      {% elsif min_spend and min_spend != '' and min_spend != 'Tanpa minimal' %}
+                        Min. belanja <strong id="omnipromo-min-val">{{ min_spend }}</strong> • Terpotong otomatis saat checkout
+                      {% else %}
+                        <strong id="omnipromo-min-val">Tanpa minimum belanja</strong> • Terpotong otomatis saat checkout
+                      {% endif %}
+                    </div>
+                  </div>
+                </div>
+              </div>
+            {%- else -%}
+              <!-- Abercrombie Black Pill Style (Default Matching Screenshot) -->
+              <div class="omnipromo-abercrombie-pill">
+                <svg class="omnipromo-pill-icon" width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.5" stroke-linecap="round" stroke-linejoin="round">
+                  <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+                  <circle cx="7" cy="7" r="1.5" fill="currentColor"></circle>
+                </svg>
+                <span class="omnipromo-pill-text">
+                  Get <span class="omnipromo-pill-highlight">{{ discount_percent }}%</span> off your order
+                </span>
+              </div>
+            {%- endif -%}
+          {%- endif -%}
+        </div>
+      </div>
+    {%- endif -%}
+
+    {%- comment -%} 2. TIERED DISCOUNT WIDGET (Quantity Breaks) {%- endcomment -%}
+    {%- if show_tiered_promo -%}
+      <div class="omnipromo-stack-section omnipromo-stack--tiered">
+        {% render 'omnipromo-tiered-discount', product: product, variant: current_variant, tiered_percent: tiered_promo_percent, tiered_title: tiered_promo_title %}
+      </div>
+    {%- endif -%}
+
+    {%- comment -%} 3. COMBINED MILESTONE WIDGET {%- endcomment -%}
+    {%- if show_combined_promo -%}
+      <div class="omnipromo-stack-section omnipromo-stack--combined">
+        {% render 'omnipromo-combined-discount', product: product, variant: current_variant, global_title: 'Combined Milestone Promo American Touristers', global_percent: 20 %}
+      </div>
+    {%- endif -%}
+  </div>
+</div>
+{%- endif -%}
+
+<script>
+  (function() {
+    // Check if URL has test mode / preview parameter
+    var search = window.location.search;
+    var params = new URLSearchParams(search);
+    var isTestParam = params.get('test_promo') === '1' || 
+                      params.get('test_mode') === 'true' || 
+                      params.get('test_mode') === '1' || 
+                      params.get('preview_discount') === '1' ||
+                      params.get('preview_theme_id') !== null;
+
+    var testWrappers = document.querySelectorAll('.omnipromo-pdp-block-wrapper.omnipromo-mode-test');
+    testWrappers.forEach(function(wrap) {
+      if (isTestParam) {
+        wrap.classList.add('omnipromo-test-authorized');
+        var badge = wrap.querySelector('.omnipromo-test-pill');
+        if (badge) {
+          badge.style.display = 'inline-flex';
+        }
+      }
+    });
+  })();
+</script>
+
+<style>
+  /* Test Mode Visibility: Hidden from public storefront unless authorized */
+  .omnipromo-pdp-block-wrapper.omnipromo-mode-test:not(.omnipromo-test-authorized) {
+    display: none !important;
+  }
+
+  .omnipromo-pdp-block-wrapper,
+  .omnipromo-app-block-wrapper {
+    display: block;
+    width: 100%;
+    max-width: 100%;
+    box-sizing: border-box !important;
+  }
+
+  .product-details .omnipromo-pdp-block-wrapper,
+  .product-details .omnipromo-app-block-wrapper {
+    padding-left: 20px !important;
+    padding-right: 20px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Multi-discount Stack (Ensures all discount types stack vertically without overwriting) */
+  .omnipromo-multi-discount-stack {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 12px !important;
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  .omnipromo-stack-section {
+    width: 100% !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Vertical Stack Container for Order Discounts */
+  .omnipromo-order-discounts-stack {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 8px !important;
+    width: 100% !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+  }
+
+  /* Abercrombie Style Sleek Black Promo Pill */
+  .omnipromo-abercrombie-pill {
+    width: 100% !important;
+    box-sizing: border-box !important;
+    background-color: var(--pill-bg, #121212) !important;
+    color: var(--pill-text, #ffffff) !important;
+    border-radius: 8px !important;
+    padding: 12px 16px !important;
+    display: flex !important;
+    align-items: center !important;
+    justify-content: center !important;
+    gap: 8px !important;
+    font-size: 13.5px !important;
+    font-weight: 600 !important;
+    letter-spacing: 0.2px !important;
+    line-height: 1.2 !important;
+    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12) !important;
+    cursor: default !important;
+    margin: 0 !important;
+    transition: background-color 0.15s ease, transform 0.1s ease !important;
+  }
+
+  .omnipromo-abercrombie-pill:hover {
+    background-color: #1f1f1f !important;
+  }
+
+  .omnipromo-abercrombie-pill .omnipromo-pill-icon {
+    stroke: currentColor !important;
+    flex-shrink: 0 !important;
+  }
+
+  .omnipromo-abercrombie-pill .omnipromo-pill-text {
+    color: inherit !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 4px !important;
+    white-space: nowrap !important;
+  }
+
+  .omnipromo-abercrombie-pill .omnipromo-pill-highlight {
+    color: var(--pill-highlight, #00ff66) !important;
+    font-weight: 700 !important;
+  }
+
+  /* Voucher Box Style */
+  .omnipromo-promo-box {
+    width: 100% !important;
+    background: #fff8f8 !important;
+    border: 1px solid #fecdd3 !important;
+    border-left: 3.5px solid #009fe3 !important;
+    border-radius: 8px !important;
+    padding: 11px 14px !important;
+    margin: 0 !important;
+    box-sizing: border-box !important;
+    display: block !important;
+    box-shadow: 0 1px 3px rgba(211, 30, 71, 0.04) !important;
+    font-family: inherit !important;
+  }
+  .omnipromo-voucher-card {
+    display: flex !important;
+    align-items: center !important;
+    gap: 12px !important;
+    width: 100% !important;
+  }
+  .omnipromo-badge-col {
+    flex-shrink: 0 !important;
+    display: flex !important;
+    align-items: center !important;
+  }
+  .omnipromo-discount-badge {
+    background-color: #009fe3 !important;
+    color: #ffffff !important;
+    font-family: inherit, -apple-system, BlinkMacSystemFont, sans-serif !important;
+    font-size: 11.5px !important;
+    font-weight: 700 !important;
+    letter-spacing: 0.3px !important;
+    line-height: 1 !important;
+    padding: 6px 9px !important;
+    border-radius: 6px !important;
+    display: inline-flex !important;
+    align-items: center !important;
+    gap: 5px !important;
+    white-space: nowrap !important;
+    box-shadow: 0 1px 2px rgba(0, 159, 227, 0.25) !important;
+  }
+  .omnipromo-badge-svg {
+    stroke: #ffffff !important;
+    flex-shrink: 0 !important;
+  }
+  .omnipromo-details-col {
+    display: flex !important;
+    flex-direction: column !important;
+    gap: 3px !important;
+    min-width: 0 !important;
+    flex-grow: 1 !important;
+  }
+  .omnipromo-title-line {
+    display: flex !important;
+    align-items: center !important;
+    gap: 8px !important;
+    flex-wrap: wrap !important;
+  }
+  .omnipromo-voucher-title {
+    font-size: 13px !important;
+    font-weight: 700 !important;
+    color: #111827 !important;
+    line-height: 1.2 !important;
+    letter-spacing: -0.1px !important;
+  }
+  .omnipromo-auto-tag {
+    background: #ffffff !important;
+    color: #D31E47 !important;
+    border: 1px solid #fecdd3 !important;
+    font-size: 10px !important;
+    font-weight: 700 !important;
+    line-height: 1 !important;
+    padding: 2.5px 7px !important;
+    border-radius: 4px !important;
+    letter-spacing: 0.2px !important;
+    white-space: nowrap !important;
+  }
+  .omnipromo-desc-line {
+    font-size: 11.5px !important;
+    color: #64748b !important;
+    line-height: 1.3 !important;
+  }
+  .omnipromo-desc-line strong {
+    color: #1e293b !important;
+    font-weight: 600 !important;
+  }
+</style>
+
+{% schema %}
+{
+  "name": "OmniPromo Discount",
+  "target": "section",
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "Menampilkan widget promosi diskon (Tiered, Combined Milestone, dan Order Discount). Mendukung multi-diskon dalam satu produk."
+    },
+    {
+      "type": "select",
+      "id": "order_promo_style",
+      "label": "Gaya Tampilan Order Discount",
+      "options": [
+        {
+          "value": "pill",
+          "label": "Abercrombie Black Pill (Get X% off your order)"
+        },
+        {
+          "value": "voucher",
+          "label": "Voucher Card (Diskon Otomatis)"
+        }
+      ],
+      "default": "pill"
+    },
+    {
+      "type": "color",
+      "id": "pill_bg_color",
+      "label": "Warna Background Pill",
+      "default": "#121212"
+    },
+    {
+      "type": "color",
+      "id": "pill_text_color",
+      "label": "Warna Teks Pill",
+      "default": "#ffffff"
+    },
+    {
+      "type": "color",
+      "id": "pill_highlight_color",
+      "label": "Warna Highlight Persentase",
+      "default": "#00ff66"
+    },
+    {
+      "type": "range",
+      "id": "padding_top",
+      "label": "Jarak Atas (px)",
+      "min": 0,
+      "max": 40,
+      "step": 2,
+      "unit": "px",
+      "default": 0
+    },
+    {
+      "type": "range",
+      "id": "padding_bottom",
+      "label": "Jarak Bawah (px)",
+      "min": 0,
+      "max": 40,
+      "step": 2,
+      "unit": "px",
+      "default": 12
+    }
+  ]
+}
+{% endschema %}

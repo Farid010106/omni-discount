@@ -1,0 +1,119 @@
+{%- liquid
+  assign discount_percent = product.metafields.custom.discount_percent.value
+  assign discount_min_spend = product.metafields.custom.discount_min_spend.value
+  assign discount_title = product.metafields.custom.discount_title.value
+  assign promo_type = product.metafields.custom.discount_promo_type.value | downcase | strip
+  assign discount_color = product.metafields.custom.discount_color.value | default: '#009fe3'
+  assign discount_placement = product.metafields.custom.discount_placement.value | default: 'both'
+  
+  # Guard: If this product is in a tiered or combined discount, DO NOT render order voucher
+  assign is_tiered = false
+  if promo_type contains 'tier' or discount_min_spend contains 'item' or discount_min_spend contains 'koper' or discount_min_spend contains 'pcs'
+    assign is_tiered = true
+  endif
+  for tag in product.tags
+    assign t_clean = tag | downcase | strip
+    if t_clean contains 'tier' or t_clean contains 'buy-more'
+      assign is_tiered = true
+    endif
+  endfor
+
+  assign is_combined = false
+  if promo_type contains 'combined' or promo_type contains 'milestone'
+    assign is_combined = true
+  endif
+  for tag in product.tags
+    assign t_clean = tag | downcase | strip
+    if t_clean contains 'combined' or t_clean contains 'milestone' or t_clean == 'spend-save'
+      assign is_combined = true
+    endif
+  endfor
+
+  # Placement Guard: If explicitly configured for cart_page or announcement_bar only, skip PDP
+  assign placement_allows_pdp = true
+  if discount_placement == 'cart_page' or discount_placement == 'announcement_bar'
+    assign placement_allows_pdp = false
+  endif
+
+  assign discount_mode = product.metafields.custom.discount_mode.value | default: 'live'
+  assign is_test_mode = false
+  if discount_mode == 'test'
+    assign is_test_mode = true
+  endif
+  assign is_design_mode = false
+  if request.design_mode
+    assign is_design_mode = true
+  endif
+
+  assign has_discount = false
+  if discount_percent and discount_percent > 0 and is_tiered == false and is_combined == false and placement_allows_pdp
+    assign has_discount = true
+  endif
+-%}
+
+{%- if has_discount -%}
+<div 
+  class="omnipromo-promo-box {% if is_test_mode %}omnipromo-mode-test{% else %}omnipromo-mode-live{% endif %}{% if is_design_mode %} omnipromo-test-authorized{% endif %}" 
+  id="omnipromo-compact-pill"
+  data-product-id="{{ product.id }}"
+  data-discount-percent="{{ discount_percent }}"
+  data-discount-mode="{{ discount_mode }}"
+  style="--omnipromo-accent: {{ discount_color }}; border-left-color: {{ discount_color }} !important;"
+>
+  <style>
+    /* Test Mode Visibility */
+    .omnipromo-promo-box.omnipromo-mode-test:not(.omnipromo-test-authorized) {
+      display: none !important;
+    }
+    #omnipromo-compact-pill .omnipromo-discount-badge {
+      background-color: {{ discount_color }} !important;
+      box-shadow: 0 1px 2px {{ discount_color }}40 !important;
+    }
+  </style>
+  <div class="omnipromo-voucher-card">
+    <!-- Left: Prominent Dynamic % OFF Badge -->
+    <div class="omnipromo-badge-col">
+      <span class="omnipromo-discount-badge">
+        <svg class="omnipromo-badge-svg" width="12" height="12" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.6" stroke-linecap="round" stroke-linejoin="round">
+          <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z"></path>
+          <circle cx="7" cy="7" r="1.5" fill="currentColor"></circle>
+        </svg>
+        <span id="omnipromo-badge-val">{{ discount_percent }}% OFF</span>
+      </span>
+    </div>
+
+    <!-- Right: Title & Condition Grouped Together -->
+    <div class="omnipromo-details-col">
+      <div class="omnipromo-title-line">
+        <span class="omnipromo-voucher-title" id="omnipromo-title-val">{{ discount_title | default: 'Diskon Pesanan' }}</span>
+        <span class="omnipromo-auto-tag">Diskon Otomatis</span>
+      </div>
+      <div class="omnipromo-desc-line" id="omnipromo-desc-line-wrap">
+        {% if discount_min_spend and discount_min_spend != '' and discount_min_spend != 'Tanpa minimal' %}
+          Min. belanja <strong id="omnipromo-min-val">{{ discount_min_spend }}</strong> • Terpotong otomatis saat checkout
+        {% else %}
+          <strong id="omnipromo-min-val">Tanpa minimum belanja</strong> • Terpotong otomatis saat checkout
+        {% endif %}
+      </div>
+    </div>
+  </div>
+  <script>
+    (function() {
+      try {
+        var search = window.location.search;
+        var params = new URLSearchParams(search);
+        var isTestParam = params.get('test_promo') === '1' || 
+                          params.get('test_mode') === 'true' || 
+                          params.get('test_mode') === '1' || 
+                          params.get('preview_discount') === '1' ||
+                          params.get('preview_theme_id') !== null;
+
+        var box = document.getElementById('omnipromo-compact-pill');
+        if (box && box.classList.contains('omnipromo-mode-test') && isTestParam) {
+          box.classList.add('omnipromo-test-authorized');
+        }
+      } catch (e) {}
+    })();
+  </script>
+</div>
+{%- endif -%}

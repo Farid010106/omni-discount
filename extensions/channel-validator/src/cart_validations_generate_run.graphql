@@ -1,0 +1,18 @@
+query CartValidationsGenerateRunInput {
+  cart {
+    attribute(key: "_channel") {
+      value
+    }
+    discountApplications {
+      targetType
+      metafield(namespace: "custom", key: "channel") {
+        value
+      }
+    }
+    buyerIdentity {
+      customer {
+        hasAnyTag(tags: ["mobile_app_user"])
+      }
+    }
+  }
+}
