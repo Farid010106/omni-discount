@@ -1672,7 +1672,9 @@ export function PromoSecondaryViews(props) {
                               verticalAlign: "middle",
                             }}
                           >
-                            {t2.targetChannel === "mobile" ? t2.reasonMobileOnly : t2.reasonWebOnly}
+                            {lang === "en"
+                              ? (t2.targetChannel === "mobile" ? t.reasonMobileOnly : t.reasonWebOnly)
+                              : (t2.reason || (t2.targetChannel === "mobile" ? t.reasonMobileOnly : t.reasonWebOnly))}
                           </td>{" "}
                           <td
                             style={{
