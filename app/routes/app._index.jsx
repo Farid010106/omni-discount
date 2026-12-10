@@ -21,6 +21,7 @@ import {
   syncAllDiscountsToStorefront,
   bulkAddShopifyRedeemCodes,
 } from "../utils/promoStorefrontSync.server";
+import { fetchOrderDiscountCounts } from "../utils/promoOrderTracking.server";
 
 export { stripPromoChannelPrefix };
 
@@ -77,7 +78,7 @@ export const loader = async ({ request }) => {
               asyncUsageCount
               usageLimit
               appliesOncePerCustomer
-              codes(first: 1) {
+              codes(first: 10) {
                 nodes {
                   code
                 }
@@ -129,7 +130,7 @@ export const loader = async ({ request }) => {
               asyncUsageCount
               usageLimit
               appliesOncePerCustomer
-              codes(first: 1) {
+              codes(first: 10) {
                 nodes {
                   code
                 }
@@ -388,7 +389,7 @@ export const loader = async ({ request }) => {
               asyncUsageCount
               usageLimit
               appliesOncePerCustomer
-              codes(first: 1) {
+              codes(first: 10) {
                 nodes {
                   code
                 }
@@ -440,7 +441,7 @@ export const loader = async ({ request }) => {
               asyncUsageCount
               usageLimit
               appliesOncePerCustomer
-              codes(first: 1) {
+              codes(first: 10) {
                 nodes {
                   code
                 }
@@ -638,12 +639,11 @@ export const loader = async ({ request }) => {
   let shop = { name: "American Tourister", currencyCode: "IDR", myshopifyDomain: "" };
   let displayConfig = null;
   let ordersScopeMissing = false;
+  let orderProtectedDataMissing = false;
+  let totalStoreOrders = null;
   let checkoutProfiles = [];
 
-  // Query recent Shopify Orders and Checkout Profiles in parallel with main discounts query to keep reload fast
-  const orderCodeCounts = {};
-  const orderAutoTitleCounts = {};
-  const orderAutoCleanTitleCounts = {};
+  // Query recent Shopify Orders (paginated), total order count, and Checkout Profiles in parallel with discounts
   const activeQuery = isProductsCached ? queryDiscountsOnly : query;
 
   const checkoutProfilesPromise = admin
@@ -656,38 +656,26 @@ export const loader = async ({ request }) => {
             isPublished
           }
         }
+        ordersCount(limit: null) {
+          count
+        }
       }
     `)
     .then((r) => r.json())
     .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
 
-  const ordersPromise = admin
-    .graphql(`#graphql
-      query GetRecentOrderDiscounts {
-        orders(first: 100, reverse: true) {
-          nodes {
-            id
-            discountApplications(first: 10) {
-              nodes {
-                __typename
-                ... on DiscountCodeApplication {
-                  code
-                }
-                ... on AutomaticDiscountApplication {
-                  title
-                }
-              }
-            }
-          }
-        }
-      }
-    `)
-    .then((r) => r.json())
-    .catch((err) => ({ _fetchError: err }));
-
+  const ordersPromise = fetchOrderDiscountCounts(admin);
   const mainQueryPromise = admin.graphql(activeQuery);
 
-  const [ordersJson, profilesJson, response] = await Promise.all([ordersPromise, checkoutProfilesPromise, mainQueryPromise]);
+  const [ordersStats, profilesJson, response] = await Promise.all([ordersPromise, checkoutProfilesPromise, mainQueryPromise]);
+
+  const {
+    orderCodeCounts = {},
+    orderAutoTitleCounts = {},
+    orderAutoCleanTitleCounts = {},
+  } = ordersStats || {};
+  ordersScopeMissing = Boolean(ordersStats?.ordersScopeMissing);
+  orderProtectedDataMissing = Boolean(ordersStats?.orderProtectedDataMissing);
 
   try {
     const profileNodes = profilesJson?.data?.checkoutProfiles?.nodes || [];
@@ -699,55 +687,12 @@ export const loader = async ({ request }) => {
         isPublished: Boolean(p.isPublished),
       }));
     }
+    const rawCount = profilesJson?.data?.ordersCount?.count;
+    if (typeof rawCount === "number") {
+      totalStoreOrders = rawCount;
+    }
   } catch (profErr) {
     console.warn("Checkout profiles query warning:", profErr?.message);
-  }
-
-  try {
-    if (ordersJson?._fetchError) {
-      throw ordersJson._fetchError;
-    }
-    if (ordersJson?.errors && ordersJson.errors.length > 0) {
-      const isAccessDenied = ordersJson.errors.some((e) =>
-        String(e.message || "").toLowerCase().includes("access denied") ||
-        e?.extensions?.code === "ACCESS_DENIED"
-      );
-      if (isAccessDenied) {
-        ordersScopeMissing = true;
-      }
-    } else {
-      const orderNodes = ordersJson?.data?.orders?.nodes || [];
-      for (const ord of orderNodes) {
-        const apps = ord.discountApplications?.nodes || [];
-        const seenCodes = new Set();
-        const seenTitles = new Set();
-        for (const app of apps) {
-          if (app.__typename === "DiscountCodeApplication" && app.code) {
-            const c = app.code.trim().toUpperCase();
-            if (!seenCodes.has(c)) {
-              seenCodes.add(c);
-              orderCodeCounts[c] = (orderCodeCounts[c] || 0) + 1;
-            }
-          } else if (app.__typename === "AutomaticDiscountApplication" && app.title) {
-            const rawT = app.title.trim().toLowerCase();
-            const cleanT = stripPromoChannelPrefix(app.title).trim().toLowerCase();
-            if (!seenTitles.has(rawT)) {
-              seenTitles.add(rawT);
-              orderAutoTitleCounts[rawT] = (orderAutoTitleCounts[rawT] || 0) + 1;
-              if (cleanT) {
-                orderAutoCleanTitleCounts[cleanT] = (orderAutoCleanTitleCounts[cleanT] || 0) + 1;
-              }
-            }
-          }
-        }
-      }
-    }
-  } catch (ordErr) {
-    if (String(ordErr?.message || "").toLowerCase().includes("access denied")) {
-      ordersScopeMissing = true;
-    } else {
-      console.warn("Orders analytics query warning:", ordErr?.message);
-    }
   }
 
   try {
@@ -849,8 +794,8 @@ export const loader = async ({ request }) => {
 
           const discountMode = node.metafield?.value || "live";
           const effectiveStatus = (disc.status === "ACTIVE" && discountMode === "test") ? "TEST_MODE" : disc.status;
-          const codeKey = (codeNode?.code || "").trim().toUpperCase();
-          const realCodeCount = codeKey ? (orderCodeCounts[codeKey] || 0) : 0;
+          const allCodes = (disc.codes?.nodes || []).map((c) => String(c?.code || "").trim().toUpperCase()).filter(Boolean);
+          const realCodeCount = allCodes.reduce((sum, c) => sum + (orderCodeCounts[c] || 0), 0);
 
           return {
             id: node.id,
@@ -987,7 +932,7 @@ export const loader = async ({ request }) => {
     console.error("Failed to load products or discounts:", err);
   }
 
-  return { products, collections, discounts, shop, displayConfig, ordersScopeMissing, checkoutProfiles };
+  return { products, collections, discounts, shop, displayConfig, ordersScopeMissing, orderProtectedDataMissing, totalStoreOrders, checkoutProfiles };
 };
 
 export const action = async ({ request }) => {

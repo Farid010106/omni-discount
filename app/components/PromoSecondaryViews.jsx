@@ -60,7 +60,7 @@ export function PromoSecondaryViews(props) {
         {/* ========================================================= */}
           {activeTab === "analytics" && (
             <div>
-              {loaderData?.ordersScopeMissing && (
+              {(loaderData?.ordersScopeMissing || loaderData?.orderProtectedDataMissing) && (
                 <div
                   style={{
                     marginBottom: "16px",
@@ -71,21 +71,27 @@ export function PromoSecondaryViews(props) {
                     color: isDarkMode ? "#fcd34d" : "#92400e",
                     fontSize: "12.5px",
                     display: "flex",
-                    alignItems: "center",
+                    alignItems: "flex-start",
                     gap: "10px",
+                    lineHeight: 1.5,
                   }}
                 >
                   <span
                     style={{
                       fontSize: "16px",
+                      lineHeight: 1.2,
                     }}
                   >
                     ⚠️
                   </span>
                   <span>
-                    {lang === "en"
-                      ? "Real-time order sync needs the `read_orders` permission. Restart `npm run dev` / approve the app permission update in Shopify Admin so new orders appear immediately (otherwise Shopify's async counter updates with delay)."
-                      : "Sinkronisasi order real-time membutuhkan izin `read_orders`. Restart `npm run dev` / setujui pembaruan izin app di Shopify Admin agar order baru langsung tercatat instan (jika belum, penghitung async Shopify perlu jeda waktu)."}
+                    {loaderData?.orderProtectedDataMissing
+                      ? lang === "en"
+                        ? `Real-time Order sync is blocked by Shopify Protected Customer Data (even though read_orders is granted), so counts rely only on Shopify's delayed asyncUsageCount${typeof loaderData?.totalStoreOrders === "number" ? ` (total store orders right now: ${loaderData.totalStoreOrders})` : ""}. Enable Level 1 Customer Data access in Shopify Dev Dashboard → Apps → Settings → Access requests → Protected customer data → Manage → Save (no review needed for dev stores), then refresh.`
+                        : `Sinkronisasi order real-time sedang diblokir Protected Customer Data Shopify (walaupun izin read_orders sudah aktif), jadi hitungan masih bergantung pada asyncUsageCount Shopify yang update-nya tertunda${typeof loaderData?.totalStoreOrders === "number" ? ` (total order di toko saat ini: ${loaderData.totalStoreOrders})` : ""}. Aktifkan akses Customer Data (Level 1) di Shopify Dev Dashboard → Apps → Settings → Access requests → Protected customer data → Manage → Save (tanpa perlu review untuk dev store), lalu refresh.`
+                      : lang === "en"
+                        ? "Real-time order sync needs the `read_orders` permission. Restart `npm run dev` / approve the app permission update in Shopify Admin so new orders appear immediately (otherwise Shopify's async counter updates with delay)."
+                        : "Sinkronisasi order real-time membutuhkan izin `read_orders`. Restart `npm run dev` / setujui pembaruan izin app di Shopify Admin agar order baru langsung tercatat instan (jika belum, penghitung async Shopify perlu jeda waktu)."}
                   </span>
                 </div>
               )}
