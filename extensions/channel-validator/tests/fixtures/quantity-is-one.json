@@ -4,15 +4,20 @@
     "target": "cart.validations.generate.run",
     "input": {
       "cart": {
-        "lines": [
+        "attribute": {
+          "value": "web"
+        },
+        "buyerIdentity": {
+          "customer": {
+            "hasAnyTag": false
+          }
+        },
+        "discountApplications": [
           {
-            "quantity": 1
-          },
-          {
-            "quantity": 1
-          },
-          {
-            "quantity": 1
+            "targetType": "LINE_ITEM",
+            "metafield": {
+              "value": "web"
+            }
           }
         ]
       }

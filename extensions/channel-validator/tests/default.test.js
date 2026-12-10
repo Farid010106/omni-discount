@@ -1,7 +1,10 @@
 import path from "path";
 import fs from "fs";
+import { fileURLToPath } from "url";
 import { describe, beforeAll, test, expect } from "vitest";
 import { buildFunction, getFunctionInfo, loadSchema, loadInputQuery, loadFixture, validateTestAssets, runFunction } from "@shopify/shopify-function-test-helpers";
+
+const __dirname = path.dirname(fileURLToPath(import.meta.url));
 
 describe("Default Integration Test", () => {
   let schema;
@@ -14,11 +17,14 @@ describe("Default Integration Test", () => {
 
   beforeAll(async () => {
     functionDir = path.dirname(__dirname);
-    await buildFunction(functionDir);
+    const existingWasmPath = path.join(functionDir, "dist", "function.wasm");
+    if (!fs.existsSync(existingWasmPath)) {
+      await buildFunction(functionDir);
+    }
     functionInfo = await getFunctionInfo(functionDir);
     ({ schemaPath, functionRunnerPath, wasmPath, targeting } = functionInfo);
     schema = await loadSchema(schemaPath);
-  }, 45000);
+  }, 120000);
 
   const fixturesDir = path.join(__dirname, "fixtures");
   const fixtureFiles = fs

@@ -55,7 +55,7 @@ function Extension() {
 
   const qualifyingQty = qualifyingLines.reduce((sum, line) => sum + (line.quantity || 0), 0);
   const qualifyingSubtotal = qualifyingLines.reduce(
-    (sum, line) => sum + (parseFloat(line.cost?.totalAmount?.amount || "0") || 0),
+    (sum, line) => sum + (parseFloat(String(line.cost?.totalAmount?.amount ?? "0")) || 0),
     0,
   );
   const checkoutCurrency =
@@ -163,10 +163,14 @@ function Extension() {
   }, [
     isEditor,
     extensionId,
-    offer?.giftVariantId,
-    offer?.code,
-    offer?.autoAddGift,
+    offer,
+    discountCodes,
+    instructions?.discounts?.canUpdateDiscountCodes,
+    instructions?.lines?.canAddCartLine,
+    instructions?.lines?.canUpdateCartLine,
+    instructions?.lines?.canRemoveCartLine,
     isEligible,
+    existingGiftLine,
     existingGiftQty,
     targetGiftQty,
     wasAddedByThisBlock,

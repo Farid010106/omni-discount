@@ -27,7 +27,7 @@ export function cartValidationsGenerateRun(input) {
     // 1. Voucher khusus MOBILE dipakai di DESKTOP / WEB BROWSER
     if (channel === "mobile" && isWebShopper) {
       errors.push({
-        message: "⚠️ Voucher diskon ini eksklusif untuk pembelian melalui Aplikasi Mobile American Tourister di Android / iOS (Play Store / App Store)! Silakan selesaikan pesanan Anda di aplikasi mobile.",
+        message: "⚠️ Voucher diskon ini eksklusif untuk pembelian melalui Aplikasi Mobile (Android / iOS)! Silakan selesaikan pesanan Anda di aplikasi mobile.",
         target: "$.cart",
       });
       break;
@@ -36,7 +36,7 @@ export function cartValidationsGenerateRun(input) {
     // 2. Voucher khusus WEB ONLY dipakai di APLIKASI MOBILE
     if (channel === "web" && isMobileShopper) {
       errors.push({
-        message: "⚠️ Voucher diskon ini hanya berlaku untuk transaksi melalui Website Resmi American Tourister (americantourister.com)! Silakan selesaikan pesanan Anda di browser website.",
+        message: "⚠️ Voucher diskon ini hanya berlaku untuk transaksi melalui Website Resmi toko! Silakan selesaikan pesanan Anda di browser website.",
         target: "$.cart",
       });
       break;

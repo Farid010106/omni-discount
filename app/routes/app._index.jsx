@@ -9611,7 +9611,7 @@ export default function Index() {
                   {selectedTemplateKey === "free_gift_checkout" && (
                     <FreeGiftCheckoutCampaignUrlCard
                       lang={lang}
-                      shopDomain={shopInfo?.myshopifyDomain || "americantourister.myshopify.com"}
+                      shopDomain={shopInfo?.myshopifyDomain || ""}
                       campaignUrlEnabled={campaignUrlEnabled}
                       setCampaignUrlEnabled={setCampaignUrlEnabled}
                       campaignUrlSlug={campaignUrlSlug}
@@ -9696,7 +9696,7 @@ export default function Index() {
                               {lang === "en" ? "Website Only" : "Khusus Website"}
                             </div>
                             <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px" }}>
-                              {lang === "en" ? "Only shoppers on americantourister.com browser." : "Hanya pembeli browser americantourister.com."}
+                              {lang === "en" ? "Only shoppers on web browser." : "Hanya pembeli melalui browser website toko."}
                             </div>
                           </div>
 
@@ -10287,7 +10287,7 @@ export default function Index() {
                                     {lang === "en" ? "Direct claim URL:" : "Tautan klaim langsung:"}
                                   </div>
                                   <div style={{ fontSize: "12px", fontFamily: "monospace", color: "#0f172a", background: "#ffffff", padding: "6px 10px", borderRadius: "4px", border: "1px solid #e2e8f0" }}>
-                                    {`https://americantourister.co.id/discount/${code || "special-deal"}?redirect=/collections/all`}
+                                    {`https://${shopInfo?.myshopifyDomain || "your-store.myshopify.com"}/discount/${code || "special-deal"}?redirect=/collections/all`}
                                   </div>
                                 </div>
                               )}

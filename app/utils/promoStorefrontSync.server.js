@@ -1,5 +1,3 @@
-import { stripPromoChannelPrefix } from "./promoHelpers.js";
-
 // Helper to automatically sync discount percentage, min requirement, promo type, and title to product metafields
 export async function syncProductDiscountMetafield(admin, productGids, percent, minSpendStr, promoType, promoTitle, milestonesJson) {
   if (!productGids || !productGids.length) return;
@@ -192,36 +190,6 @@ export async function syncShopGlobalDiscountMetafield(admin, percent, minSpendSt
     );
   } catch (err) {
     console.warn("Shop global metafield error:", err);
-  }
-}
-
-// Helper to sync discount to all eligible products in the store when "All Products" is chosen
-async function syncAllProductsDiscountMetafield(admin, percent, minSpendStr, promoType, promoTitle, milestonesJson) {
-  try {
-    const res = await admin.graphql(
-      `#graphql
-        query GetAllProductsForDiscount {
-          products(first: 250) {
-            nodes {
-              id
-            }
-          }
-        }
-      `
-    );
-    const data = await res.json();
-    const allProducts = data.data?.products?.nodes || [];
-    const targetGids = allProducts.map((p) => p.id);
-
-    if (targetGids.length > 0) {
-      // Chunk into batches of 25 to respect Shopify limits
-      for (let i = 0; i < targetGids.length; i += 25) {
-        const batch = targetGids.slice(i, i + 25);
-        await syncProductDiscountMetafield(admin, batch, percent, minSpendStr, promoType, promoTitle, milestonesJson);
-      }
-    }
-  } catch (err) {
-    console.warn("Sync all products discount error:", err);
   }
 }
 

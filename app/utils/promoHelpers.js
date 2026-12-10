@@ -3,8 +3,8 @@ export function stripPromoChannelPrefix(title) {
   if (!title) return "";
   let clean = String(title).trim();
   // Strip all leading bracketed tags: [ 💻 Web Only ], [ 🌐 All Channels ], [ 📱 Mobile App ], [Web Only], (Web Only), etc.
-  while (/^\s*(\[[^\]]*\]|\([^\)]*\))\s*/.test(clean)) {
-    clean = clean.replace(/^\s*(\[[^\]]*\]|\([^\)]*\))\s*/, "");
+  while (/^\s*(\[[^\]]*\]|\([^)]*\))\s*/.test(clean)) {
+    clean = clean.replace(/^\s*(\[[^\]]*\]|\([^)]*\))\s*/, "");
   }
   // Strip residual channel keywords at the start like "Web Only -", "All Channels: ", "Mobile App •"
   clean = clean.replace(/^(web only|web online|mobile app|mobile only|all channels)\s*[-:•|~]?\s*/i, "");
@@ -15,7 +15,9 @@ export function buildBxgyData(disc, node, isAuto = true) {
   let cfg = null;
   try {
     cfg = node?.bxgyValueMeta?.value ? JSON.parse(node.bxgyValueMeta.value) : null;
-  } catch (e) { }
+  } catch (e) {
+    /* ignore malformed JSON */
+  }
   const effectAmt = disc?.customerGets?.value?.effect?.amount?.amount;
   const pct = Math.round((disc?.customerGets?.value?.effect?.percentage ?? 1) * 100);
   let getDiscountType = pct >= 100 ? "free" : "percentage";
@@ -46,7 +48,11 @@ export function formatDiscountDisplayValues(disc, node, isBxgyNode, rawTitle) {
   let discountType = "percentage";
   if (isBxgyNode) {
     let parsedBxgyCfg = null;
-    try { parsedBxgyCfg = node.bxgyValueMeta?.value ? JSON.parse(node.bxgyValueMeta.value) : null; } catch (e) { }
+    try {
+      parsedBxgyCfg = node.bxgyValueMeta?.value ? JSON.parse(node.bxgyValueMeta.value) : null;
+    } catch (e) {
+      /* ignore malformed JSON */
+    }
     const bxgyEffectAmt = disc.customerGets?.value?.effect?.amount?.amount;
     if (parsedBxgyCfg?.type === "selling_price") {
       valueText = `Rp ${Number(parsedBxgyCfg.amount || 0).toLocaleString("id-ID")} (Fixed Y)`;

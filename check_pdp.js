@@ -1,5 +1,3 @@
-import fs from 'fs';
-
 async function check() {
   const res = await fetch('https://americantouristerdemo.myshopify.com/products/yoodle-4-0-backpack');
   const text = await res.text();

@@ -1,3 +1,4 @@
+/* eslint-env node */
 import { PrismaClient } from '@prisma/client';
 
 const prisma = new PrismaClient();
@@ -30,7 +31,7 @@ async function main() {
   });
   const valJson = await valRes.json();
   console.log('valJson:', JSON.stringify(valJson, null, 2));
-  return;
+  if (process.env.RUN_MUTATIONS !== '1') return;
   const query = `
     query {
       codeDiscountNodes(first: 10) {

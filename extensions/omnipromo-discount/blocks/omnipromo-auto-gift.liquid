@@ -1,0 +1,17 @@
+{%- assign sf_gifts_raw = shop.metafields.omnipromo.storefront_free_gifts.value -%}
+{%- if sf_gifts_raw != blank -%}
+<script id="omnipromo-free-gifts-data" type="application/json">{{ sf_gifts_raw | json }}</script>
+<script src="{{ 'omnipromo-auto-gift.js' | asset_url }}" data-omnipromo-auto-gift data-shop-currency="{{ shop.currency }}" defer></script>
+{%- endif -%}
+{% schema %}
+{
+  "name": "OmniPromo Auto Free Gift",
+  "target": "body",
+  "settings": [
+    {
+      "type": "paragraph",
+      "content": "Otomatis menambahkan & membersihkan item Free Gift / BOGO di keranjang toko sesuai syarat promo."
+    }
+  ]
+}
+{% endschema %}

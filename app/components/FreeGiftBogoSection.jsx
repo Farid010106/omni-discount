@@ -2958,7 +2958,7 @@ export function FreeGiftBogoFormSection(props) {
 
 export function FreeGiftCheckoutCampaignUrlCard({
   lang,
-  shopDomain = "americantourister.myshopify.com",
+  shopDomain = "",
   campaignUrlEnabled,
   setCampaignUrlEnabled,
   campaignUrlSlug,
@@ -2967,7 +2967,7 @@ export function FreeGiftCheckoutCampaignUrlCard({
 }) {
   const isEn = lang === "en";
   const safeSlug = (campaignUrlSlug || "5WZOYL4J").trim();
-  const cleanDomain = (shopDomain || "americantourister.myshopify.com").replace(/^https?:\/\//, "").replace(/\/$/, "");
+  const cleanDomain = (shopDomain || "your-store.myshopify.com").replace(/^https?:\/\//, "").replace(/\/$/, "");
   const previewUrl = `https://${cleanDomain}/collections/all?promo=${encodeURIComponent(safeSlug)}`;
 
   return (

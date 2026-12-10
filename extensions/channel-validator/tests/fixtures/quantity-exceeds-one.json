@@ -4,9 +4,20 @@
     "target": "cart.validations.generate.run",
     "input": {
       "cart": {
-        "lines": [
+        "attribute": {
+          "value": "web"
+        },
+        "buyerIdentity": {
+          "customer": {
+            "hasAnyTag": false
+          }
+        },
+        "discountApplications": [
           {
-            "quantity": 3
+            "targetType": "LINE_ITEM",
+            "metafield": {
+              "value": "mobile"
+            }
           }
         ]
       }
@@ -17,7 +28,7 @@
           "validationAdd": {
             "errors": [
               {
-                "message": "Not possible to order more than one of each",
+                "message": "⚠️ Voucher diskon ini eksklusif untuk pembelian melalui Aplikasi Mobile (Android / iOS)! Silakan selesaikan pesanan Anda di aplikasi mobile.",
                 "target": "$.cart"
               }
             ]
