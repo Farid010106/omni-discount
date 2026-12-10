@@ -1,5 +1,20 @@
+import { useState } from "react";
+import { isBxgyTemplate } from "./FreeGiftBogoSection";
+
 export function PromoWidgetEditor(props) {
   const {
+    bxgyAutoAddGift = true,
+    bxgyBuyCollectionIds = [],
+    bxgyBuyProductIds = [],
+    bxgyBuyScope = "products",
+    bxgyBuyType = "quantity",
+    bxgyBuyValue = "1",
+    bxgyGetAmount = "0",
+    bxgyGetDiscountType = "free",
+    bxgyGetPercent = "100",
+    bxgyGetProductIds = [],
+    bxgyGetQty = "1",
+    bxgySameProductOnly = true,
     code,
     combinedOptions,
     combinedWidgetTitle,
@@ -87,6 +102,50 @@ export function PromoWidgetEditor(props) {
     title,
     toggleStudioFullscreen
   } = props;
+
+  const [bxgyPreviewExpanded, setBxgyPreviewExpanded] = useState(true);
+  const isBxgy = isBxgyTemplate(selectedTemplateKey);
+  const resolvedBxgyBuyProds = (storeProducts || []).filter((p) => (bxgyBuyProductIds || []).includes(p.id));
+  const resolvedBxgyGetProds = (storeProducts || []).filter((p) =>
+    (bxgyGetProductIds && bxgyGetProductIds.length > 0
+      ? bxgyGetProductIds
+      : selectedTemplateKey === "bogo" && bxgySameProductOnly
+        ? bxgyBuyProductIds
+        : []
+    ).includes(p.id)
+  );
+  const resolvedBxgyBuyCols = (storeCollections || []).filter((c) => (bxgyBuyCollectionIds || []).includes(c.id));
+  const bxgyBuyLabel =
+    bxgyBuyScope === "collections" && resolvedBxgyBuyCols.length > 0
+      ? resolvedBxgyBuyCols.map((c) => c.title).join(", ")
+      : resolvedBxgyBuyProds.length > 0
+        ? resolvedBxgyBuyProds[0].title
+        : "ELLIPSO SPINNER 55/20 TSA";
+  const bxgyGetLabel =
+    resolvedBxgyGetProds.length > 0
+      ? resolvedBxgyGetProds[0].title
+      : selectedTemplateKey === "bogo"
+        ? bxgyBuyLabel
+        : "RUDY Backpack 02 ASR";
+  const bxgyParsedPct = Number(bxgyGetPercent || discountValue || 100);
+  const bxgyRewardLabel =
+    bxgyGetDiscountType === "free" || (bxgyGetDiscountType === "percentage" && bxgyParsedPct >= 100)
+      ? "FREE"
+      : bxgyGetDiscountType === "amount"
+        ? `Rp ${Number(bxgyGetAmount || 0).toLocaleString("id-ID")} off`
+        : bxgyGetDiscountType === "selling_price"
+          ? `Rp ${Number(bxgyGetAmount || 0).toLocaleString("id-ID")}`
+          : `${bxgyParsedPct}% off`;
+  const bxgyHighlightColor =
+    orderBarTheme === "custom"
+      ? customAccentHex
+      : orderBarTheme === "dark"
+        ? "#0f172a"
+        : orderBarTheme === "sunset"
+          ? "#ea580c"
+          : orderBarTheme === "brand" && customAccentHex && customAccentHex !== "#009fe3" && customAccentHex !== "#D31E47"
+            ? customAccentHex
+            : "#16a34a";
 
   return (
     <>
@@ -590,7 +649,7 @@ export function PromoWidgetEditor(props) {
                       </button>
 
                       {/* Quick Live Storefront Style Switcher (Order Discount only) */}
-                      {selectedTemplateKey !== "tiered_discount" && selectedTemplateKey !== "combined_discount" && (
+                      {!isBxgy && selectedTemplateKey !== "tiered_discount" && selectedTemplateKey !== "combined_discount" && (
                         <div style={{ display: "inline-flex", background: isDarkMode ? "#1e293b" : "#e2e8f0", padding: "3px", borderRadius: "8px", gap: "2px" }}>
                           {[
                             { key: "pill", label: "Black Pill" },
@@ -1100,6 +1159,280 @@ export function PromoWidgetEditor(props) {
                                       </div>
                                     );
                                   })()
+                                ) : isBxgy ? (
+                                  /* FREE GIFT / BOGO / BUY X GET Y (EXACT 1:1 MATCH TO blocks/omnipromo-discount.liquid) */
+                                  (() => {
+                                    if (!displayEnabledPages.product || !displayBannerVisible) {
+                                      return (
+                                        <div style={{ padding: "14px", border: "1px dashed #cbd5e1", borderRadius: "8px", textAlign: "center", background: "#f8fafc" }}>
+                                          <div style={{ fontSize: "12px", fontWeight: 700, color: "#475569", marginBottom: "6px" }}>
+                                            {!displayEnabledPages.product
+                                              ? "Widget dihapus dari Product page"
+                                              : "Widget sedang disembunyikan (🙈)"}
+                                          </div>
+                                          <button
+                                            type="button"
+                                            onClick={() => {
+                                              setDisplayEnabledPages((prev) => ({ ...prev, product: true }));
+                                              setDisplayBannerVisible(true);
+                                            }}
+                                            style={{ background: "#005bd3", color: "#ffffff", border: "none", borderRadius: "6px", padding: "5px 12px", fontSize: "11.5px", fontWeight: 600, cursor: "pointer" }}
+                                          >
+                                            Tampilkan kembali
+                                          </button>
+                                        </div>
+                                      );
+                                    }
+
+                                    const buyQtyDisplay = bxgyBuyValue || "1";
+                                    const getQtyDisplay = bxgyGetQty || "1";
+                                    const eligibleProducts =
+                                      resolvedBxgyBuyProds.length > 0
+                                        ? resolvedBxgyBuyProds
+                                        : [{ id: "sample", title: "ARGYLE SPINNER 55/20 TSA V2" }];
+
+                                    return (selectedTemplateKey === "free_gift" || selectedTemplateKey === "bogo") ? (
+                                      <div
+                                        onClick={() => { if (displayInspectMode) setDisplayActiveTab("content"); }}
+                                        style={{
+                                          paddingTop: `${displayPaddingTop}px`,
+                                          paddingBottom: `${displayPaddingBottom}px`,
+                                          cursor: displayInspectMode ? "pointer" : "default",
+                                          outline: displayInspectMode ? "2px dashed #0284c7" : "none",
+                                          borderRadius: "10px",
+                                        }}
+                                      >
+                                        <div
+                                          style={{
+                                            position: "relative",
+                                            background: "#ffffff",
+                                            border: "1px solid #e5e7eb",
+                                            borderRadius: "10px",
+                                            padding: "15px 16px",
+                                            marginTop: "10px",
+                                            boxShadow: "0 1px 2px rgba(0,0,0,0.03)",
+                                            overflow: "visible",
+                                          }}
+                                        >
+                                          <div style={{ position: "absolute", top: "-7px", right: "18px", display: "inline-flex", alignItems: "flex-start", pointerEvents: "none", zIndex: 2 }}>
+                                            <span style={{ width: "6px", height: "7px", background: "#7f1d1d", clipPath: "polygon(100% 0, 0 100%, 100% 100%)", display: "block" }} />
+                                            <span
+                                              style={{
+                                                background: "linear-gradient(180deg, #dc2626 0%, #b91c1c 65%, #991b1b 100%)",
+                                                color: "#ffffff",
+                                                fontSize: "11px",
+                                                fontWeight: 800,
+                                                letterSpacing: "0.4px",
+                                                textTransform: "uppercase",
+                                                padding: "5px 14px",
+                                                borderRadius: "0 0 7px 7px",
+                                                lineHeight: 1.1,
+                                                boxShadow: "0 2px 5px rgba(153,27,27,0.28)",
+                                                whiteSpace: "nowrap",
+                                              }}
+                                            >
+                                              {selectedTemplateKey === "bogo" ? "BOGO" : "FREE GIFT"}
+                                            </span>
+                                            <span style={{ width: "6px", height: "7px", background: "#7f1d1d", clipPath: "polygon(0 0, 0 100%, 100% 100%)", display: "block" }} />
+                                          </div>
+                                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "14px" }}>
+                                            <div style={{ width: "48px", height: "48px", borderRadius: "6px", background: "#f9fafb", border: "1px solid #f3f4f6", display: "flex", alignItems: "center", justifyContent: "center", overflow: "hidden", flexShrink: 0 }}>
+                                              {(resolvedBxgyGetProds[0]?.image || resolvedBxgyGetProds[0]?.featuredImage?.url) ? (
+                                                <img
+                                                  src={resolvedBxgyGetProds[0]?.image || resolvedBxgyGetProds[0]?.featuredImage?.url}
+                                                  alt={bxgyGetLabel}
+                                                  style={{ width: "100%", height: "100%", objectFit: "contain", display: "block" }}
+                                                />
+                                              ) : (
+                                                <svg width="24" height="24" viewBox="0 0 24 24" fill="none" stroke="#9ca3af" strokeWidth="1.8" strokeLinecap="round" strokeLinejoin="round">
+                                                  <rect x="3" y="3" width="18" height="18" rx="2" ry="2" />
+                                                  <circle cx="8.5" cy="8.5" r="1.5" />
+                                                  <polyline points="21 15 16 10 5 21" />
+                                                </svg>
+                                              )}
+                                            </div>
+                                            <div style={{ flex: 1, minWidth: 0 }}>
+                                              <div style={{ fontSize: "14.5px", fontWeight: 700, color: "#111827", lineHeight: 1.3, marginBottom: "3px" }}>
+                                                {orderWidgetTitle || bxgyGetLabel}
+                                              </div>
+                                              <div style={{ display: "flex", alignItems: "center", gap: "6px", flexWrap: "wrap", fontSize: "13.5px", lineHeight: 1.35 }}>
+                                                <span style={{ color: "#6b7280", textDecoration: "line-through" }}>
+                                                  {resolvedBxgyGetProds[0]?.price
+                                                    ? `Rp ${Number(resolvedBxgyGetProds[0].price).toLocaleString("id-ID")}`
+                                                    : "Rp 312.000"}
+                                                </span>
+                                                <span style={{ color: bxgyHighlightColor, fontWeight: 800, letterSpacing: "0.3px" }}>
+                                                  {bxgyRewardLabel}
+                                                </span>
+                                              </div>
+                                              <div style={{ fontSize: "13px", marginTop: "3px", lineHeight: 1.35, color: "#374151" }}>
+                                                {selectedTemplateKey === "bogo" ? (
+                                                  <>
+                                                    <span>Buy </span>
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700 }}>{buyQtyDisplay}</span>
+                                                    <span> and get </span>
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700 }}>{getQtyDisplay}</span>{" "}
+                                                    <span>{bxgyRewardLabel === "FREE" ? "free" : `at ${bxgyRewardLabel}`}</span>
+                                                  </>
+                                                ) : bxgyBuyType === "amount" ? (
+                                                  <>
+                                                    <strong style={{ color: "#111827" }}>
+                                                      Spend Rp {Number(bxgyBuyValue || 1000000).toLocaleString("id-ID")}
+                                                    </strong>{" "}
+                                                    <span>to get it {bxgyRewardLabel}</span>
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    <strong style={{ color: "#111827" }}>
+                                                      Buy {buyQtyDisplay}x {bxgyBuyLabel}
+                                                    </strong>{" "}
+                                                    <span>to unlock {bxgyRewardLabel} gift</span>
+                                                  </>
+                                                )}
+                                              </div>
+                                            </div>
+                                            <div style={{ width: "36px", height: "36px", borderRadius: "50%", display: "inline-flex", alignItems: "center", justifyContent: "center", flexShrink: 0, background: "#ffffff", border: "3px solid #a7c99f", boxSizing: "border-box" }}>
+                                              <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="#16a34a" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                <rect x="3" y="11" width="18" height="11" rx="2" ry="2" />
+                                                <path d="M7 11V7a5 5 0 0 1 10 0v4" />
+                                              </svg>
+                                            </div>
+                                          </div>
+                                        </div>
+                                      </div>
+                                    ) : (
+                                      <div
+                                        onClick={() => { if (displayInspectMode) setDisplayActiveTab("content"); }}
+                                        style={{
+                                          paddingTop: `${displayPaddingTop}px`,
+                                          paddingBottom: `${displayPaddingBottom}px`,
+                                          cursor: displayInspectMode ? "pointer" : "default",
+                                          outline: displayInspectMode ? "2px dashed #0284c7" : "none",
+                                          borderRadius: "10px",
+                                        }}
+                                      >
+                                        <div
+                                          style={{
+                                            background: "#ffffff",
+                                            border: "1px solid #e5e7eb",
+                                            borderRadius: "10px",
+                                            padding: "12px 16px",
+                                            boxShadow: "0 1px 2px rgba(0,0,0,0.03)",
+                                          }}
+                                        >
+                                          <div style={{ display: "flex", alignItems: "center", justifyContent: "space-between", gap: "12px" }}>
+                                            <div style={{ display: "flex", alignItems: "center", gap: "12px", flex: 1, minWidth: 0 }}>
+                                              <svg width="26" height="26" viewBox="0 0 24 24" fill="#111827" style={{ flexShrink: 0 }}>
+                                                <path d="M21.41 11.58l-9-9A2 2 0 0 0 11 2H4a2 2 0 0 0-2 2v7a2 2 0 0 0 .59 1.42l9 9a2 2 0 0 0 2.82 0l7-7a2 2 0 0 0 0-2.84z" />
+                                                <circle cx="7" cy="7" r="1.4" fill="#ffffff" />
+                                                <text x="12.5" y="15.5" textAnchor="middle" fill="#ffffff" fontSize="7.5" fontWeight="800" fontFamily="sans-serif">%</text>
+                                              </svg>
+                                              <div style={{ fontSize: "14px", lineHeight: 1.45, color: "#111827", fontWeight: 600 }}>
+                                                {orderWidgetTitle ? (
+                                                  <span>{orderWidgetTitle}</span>
+                                                ) : selectedTemplateKey === "bogo" ? (
+                                                  <>
+                                                    Buy {buyQtyDisplay} and get{" "}
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700 }}>
+                                                      {getQtyDisplay} {bxgyRewardLabel === "FREE" ? "FREE" : `at ${bxgyRewardLabel}`}
+                                                    </span>
+                                                  </>
+                                                ) : selectedTemplateKey === "buy_x_get_y" ? (
+                                                  <>
+                                                    Buy{" "}
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700, textDecoration: "underline" }}>
+                                                      {bxgyBuyLabel}
+                                                    </span>{" "}
+                                                    and get{" "}
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700, textDecoration: "underline" }}>
+                                                      {bxgyGetLabel}
+                                                    </span>{" "}
+                                                    at{" "}
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700 }}>
+                                                      {bxgyRewardLabel}
+                                                    </span>
+                                                  </>
+                                                ) : bxgyBuyType === "amount" ? (
+                                                  <>
+                                                    Spend Rp {Number(bxgyBuyValue || 1000000).toLocaleString("id-ID")} and get{" "}
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700, textDecoration: "underline" }}>
+                                                      {bxgyGetLabel}
+                                                    </span>{" "}
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700 }}>
+                                                      {bxgyRewardLabel}
+                                                    </span>
+                                                  </>
+                                                ) : (
+                                                  <>
+                                                    Buy{" "}
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700, textDecoration: "underline" }}>
+                                                      {bxgyBuyLabel}
+                                                    </span>{" "}
+                                                    and get{" "}
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700, textDecoration: "underline" }}>
+                                                      {bxgyGetLabel}
+                                                    </span>{" "}
+                                                    <span style={{ color: bxgyHighlightColor, fontWeight: 700 }}>
+                                                      {bxgyRewardLabel}
+                                                    </span>
+                                                  </>
+                                                )}
+                                              </div>
+                                            </div>
+                                            <button
+                                              type="button"
+                                              aria-label="Toggle promotion details"
+                                              onClick={(e) => {
+                                                e.stopPropagation();
+                                                setBxgyPreviewExpanded((prev) => !prev);
+                                              }}
+                                              style={{
+                                                border: "1px solid #d1d5db",
+                                                borderRadius: "4px",
+                                                background: "#ffffff",
+                                                cursor: "pointer",
+                                                padding: "4px",
+                                                color: "#374151",
+                                                display: "inline-flex",
+                                                alignItems: "center",
+                                                justifyContent: "center",
+                                                flexShrink: 0,
+                                                transform: bxgyPreviewExpanded ? "rotate(0deg)" : "rotate(180deg)",
+                                                transition: "transform 0.15s ease",
+                                              }}
+                                            >
+                                              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="2.2" strokeLinecap="round" strokeLinejoin="round">
+                                                <polyline points="18 15 12 9 6 15" />
+                                              </svg>
+                                            </button>
+                                          </div>
+                                          {bxgyPreviewExpanded && (
+                                            <div style={{ marginTop: "10px", paddingTop: "10px", borderTop: "1px solid #f3f4f6", fontSize: "12.5px", color: "#4b5563" }}>
+                                              <div style={{ marginBottom: "4px", fontWeight: 600, color: "#111827" }}>
+                                                {bxgyBuyType === "amount"
+                                                  ? `Free gift reward (${getQtyDisplay}x):`
+                                                  : `Eligible qualifying products (${buyQtyDisplay}x):`}
+                                              </div>
+                                              <div style={{ display: "flex", flexWrap: "wrap", gap: "8px", marginBottom: "6px" }}>
+                                                {eligibleProducts.map((bp) => (
+                                                  <span key={bp.id} style={{ color: bxgyHighlightColor, fontWeight: 600, textDecoration: "underline" }}>
+                                                    {bp.title}
+                                                  </span>
+                                                ))}
+                                              </div>
+                                              <div>
+                                                {displaySubtitleText
+                                                  ? displaySubtitleText
+                                                  : discountMethod === "code"
+                                                    ? `Enter code ${code || "PROMO"} at Checkout once qualifying items are in your cart.`
+                                                    : "Discount applies automatically at Cart & Checkout once qualifying items are in your cart."}
+                                              </div>
+                                            </div>
+                                          )}
+                                        </div>
+                                      </div>
+                                    );
+                                  })()
                                 ) : (
                                   /* ORDER DISCOUNT: EXACT 1:1 MATCH TO LIVE STOREFRONT (omnipromo-discount.liquid) */
                                   (() => {
@@ -1466,8 +1799,8 @@ export function PromoWidgetEditor(props) {
                                     }}
                                   >
                                     <span>
-                                      {"🛒 "}
-                                      {orderWidgetTitle || "Order Discount"}
+                                      {isBxgy ? "🎁 " : "🛒 "}
+                                      {orderWidgetTitle || (isBxgy ? (selectedTemplateKey === "bogo" ? "BOGO Offer" : selectedTemplateKey === "buy_x_get_y" ? "Buy X Get Y" : "Free Gift") : "Order Discount")}
                                     </span>
                                     <span
                                       style={{
@@ -1488,8 +1821,9 @@ export function PromoWidgetEditor(props) {
                                       marginBottom: "8px",
                                     }}
                                   >
-                                    {"🎉 Selamat! Diskon "}
-                                    {discountValue || 30}% OFF berhasil aktif untuk pesanan Anda!
+                                    {isBxgy
+                                      ? `🎉 ${bxgyGetQty || 1}x ${bxgyGetLabel} (${bxgyRewardLabel}) aktif di keranjang!`
+                                      : `🎉 Selamat! Diskon ${discountValue || 30}% OFF berhasil aktif untuk pesanan Anda!`}
                                   </div>
                                   <div
                                     style={{
@@ -1928,7 +2262,11 @@ export function PromoWidgetEditor(props) {
                               else if (selectedTemplateKey === "combined_discount") setCombinedWidgetTitle(val);
                               else setOrderWidgetTitle(val);
                             }}
-                            placeholder={title || "Order Discount: Spend & Save"}
+                            placeholder={
+                              isBxgy
+                                ? (selectedTemplateKey === "bogo" ? "Buy 1 and get 1 FREE (Opsional override)" : "Promo title override (Opsional)")
+                                : (title || "Order Discount: Spend & Save")
+                            }
                             style={{
                               width: "100%",
                               height: "34px",
@@ -1996,7 +2334,9 @@ export function PromoWidgetEditor(props) {
                           <div style={{ fontSize: "11.5px", color: theme.textSecondary, background: "#f8fafc", padding: "8px 10px", borderRadius: "6px", border: `1px solid ${theme.border}` }}>
                             {discountMethod === "code"
                               ? `Discount Code (${code || "PROMO"}) • Berlaku saat kode dimasukkan`
-                              : `Automatic Discount (${discountValue || 20}%) • Terpotong otomatis`}
+                              : isBxgy
+                                ? `Automatic BXGY / BOGO (${bxgyRewardLabel}) • Terpotong otomatis`
+                                : `Automatic Discount (${discountValue || 20}%) • Terpotong otomatis`}
                           </div>
                         </div>
 
@@ -2032,7 +2372,7 @@ export function PromoWidgetEditor(props) {
                     {/* TAB 3: DESIGN */}
                     {displayActiveTab === "design" && (
                       <div style={{ display: "flex", flexDirection: "column", gap: "12px", flex: 1, overflowY: "auto" }}>
-                        {selectedTemplateKey !== "tiered_discount" && selectedTemplateKey !== "combined_discount" && (
+                        {!isBxgy && selectedTemplateKey !== "tiered_discount" && selectedTemplateKey !== "combined_discount" && (
                           <div>
                             <label style={{ display: "block", fontSize: "12px", fontWeight: 700, color: theme.textPrimary, marginBottom: "6px" }}>
                               Storefront Display Style
@@ -2064,7 +2404,7 @@ export function PromoWidgetEditor(props) {
                           </div>
                         )}
 
-                        {selectedTemplateKey !== "tiered_discount" && selectedTemplateKey !== "combined_discount" && displayStyle === "pill" ? (
+                        {!isBxgy && selectedTemplateKey !== "tiered_discount" && selectedTemplateKey !== "combined_discount" && displayStyle === "pill" ? (
                           <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
                             <label style={{ fontSize: "12px", fontWeight: 700, color: theme.textPrimary }}>Pill Colors</label>
                             <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "6px" }}>

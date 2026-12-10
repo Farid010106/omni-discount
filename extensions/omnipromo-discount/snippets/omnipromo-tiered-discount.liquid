@@ -1,612 +1,552 @@
 {%- comment -%}
-  OmniPromo • Tiered Discount Quantity Breaks Widget
-  Exact match to American Tourister design requirements
+OmniPromo • Tiered Discount Quantity Breaks Widget
+Exact match to American Tourister design requirements
 {%- endcomment -%}
-
 {% liquid
-  assign current_variant = variant | default: product.selected_or_first_available_variant
-  assign base_price = current_variant.price
-
-  # Only use product.metafields.custom.discount_percent if it is explicitly a tiered promo!
-  assign p_type = product.metafields.custom.discount_promo_type.value | default: 'none' | downcase | strip
-  if tiered_percent != blank and tiered_percent > 0
-    assign dynamic_percent = tiered_percent
-    assign dynamic_title = tiered_title | default: 'BUY MORE, SAVE MORE'
-  elsif p_type contains 'tiered'
-    assign dynamic_percent = product.metafields.custom.discount_percent.value | default: 30
-    assign dynamic_title = product.metafields.custom.discount_title.value | default: 'BUY MORE, SAVE MORE'
-  else
-    assign dynamic_percent = 30
-    assign dynamic_title = 'BUY MORE, SAVE MORE'
-  endif
-
-  assign discount_mode = product.metafields.custom.discount_mode.value | default: 'live'
-
-  # Test mode vs Live check
-  assign is_test_mode = false
-  if discount_mode == 'test'
-    assign is_test_mode = true
-  endif
-
-  assign is_design_mode = false
-  if request.design_mode
-    assign is_design_mode = true
-  endif
-
-  assign display_cfg = shop.metafields.omnipromo.display_config.value
-  assign tiered_cfg_subtitle = ''
-  assign tiered_cfg_badge = ''
-  if display_cfg != blank and display_cfg.promoTemplate == 'tiered_discount'
-    if display_cfg.widgetTitle != blank
-      assign dynamic_title = display_cfg.widgetTitle
-    endif
-    if display_cfg.widgetSubtitle != blank
-      assign tiered_cfg_subtitle = display_cfg.widgetSubtitle
-    endif
-    if display_cfg.badgeText != blank
-      assign tiered_cfg_badge = display_cfg.badgeText
-    endif
-  endif
+assign current_variant = variant | default: product.selected_or_first_available_variant
+assign base_price = current_variant.price
+# Only use product.metafields.custom.discount_percent if it is explicitly a tiered promo!
+assign p_type = product.metafields.custom.discount_promo_type.value | default: 'none' | downcase | strip
+if tiered_percent != blank and tiered_percent > 0
+assign dynamic_percent = tiered_percent
+assign dynamic_title = tiered_title | default: 'BUY MORE, SAVE MORE'
+elsif p_type contains 'tiered'
+assign dynamic_percent = product.metafields.custom.discount_percent.value | default: 30
+assign dynamic_title = product.metafields.custom.discount_title.value | default: 'BUY MORE, SAVE MORE'
+else
+assign dynamic_percent = 30
+assign dynamic_title = 'BUY MORE, SAVE MORE'
+endif
+assign discount_mode = product.metafields.custom.discount_mode.value | default: 'live'
+# Test mode vs Live check
+assign is_test_mode = false
+if discount_mode == 'test'
+assign is_test_mode = true
+endif
+assign is_design_mode = false
+if request.design_mode
+assign is_design_mode = true
+endif
+assign display_cfg = shop.metafields.omnipromo.display_config.value
+assign tiered_cfg_subtitle = ''
+assign tiered_cfg_badge = ''
+if display_cfg != blank and display_cfg.promoTemplate == 'tiered_discount'
+if display_cfg.widgetTitle != blank
+assign dynamic_title = display_cfg.widgetTitle
+endif
+if display_cfg.widgetSubtitle != blank
+assign tiered_cfg_subtitle = display_cfg.widgetSubtitle
+endif
+if display_cfg.badgeText != blank
+assign tiered_cfg_badge = display_cfg.badgeText
+endif
+endif
 %}
-
 <div id="omnipromo-tiered-widget" class="omnipromo-tiered-container {% if is_test_mode %}omnipromo-mode-test{% else %}omnipromo-mode-live{% endif %}{% if is_design_mode %} omnipromo-test-authorized{% endif %}" data-base-price="{{ base_price }}" data-discount-mode="{{ discount_mode }}">
-  <!-- Hidden quantity input for Shopify cart form submission -->
-  <input type="hidden" name="quantity" id="omnipromo-form-quantity" value="1">
-
-  {%- if is_test_mode -%}
-    <div class="omnipromo-test-pill" style="{% unless is_design_mode %}display: none;{% endunless %} margin-bottom: 8px; padding: 4px 10px; background: #fef3c7; border: 1px solid #f59e0b; border-radius: 6px; font-size: 11px; font-weight: 600; color: #92400e; display: {% if is_design_mode %}inline-flex{% else %}none{% endif %}; align-items: center; gap: 6px; width: fit-content;">
-      <span>🔒</span>
-      <span>Mode Uji (Hanya terlihat saat pratinjau / tester)</span>
-    </div>
-  {%- endif -%}
-
-  <!-- Promo Announcement Hero Banner -->
-  <div class="omnipromo-hero-banner">
-    <div class="omnipromo-hero-header">
-      <span class="omnipromo-hero-icon">🔥</span>
-      <span class="omnipromo-hero-badge">SPECIAL PROMO</span>
-      <span class="omnipromo-hero-pill">Diskon Otomatis</span>
-    </div>
-    <div class="omnipromo-hero-title">{{ dynamic_title | upcase }} • DISKON {% if tiered_cfg_badge != blank %}{{ tiered_cfg_badge }}{% else %}{{ dynamic_percent }}% OFF{% endif %}</div>
-    <div class="omnipromo-hero-desc">{% if tiered_cfg_subtitle != blank %}{{ tiered_cfg_subtitle }}{% else %}Beli 2 atau lebih langsung hemat <strong>Diskon {{ dynamic_percent }}%</strong>. Terpotong otomatis saat checkout tanpa perlu voucher!{% endif %}</div>
-  </div>
-
-  <!-- Quantity Selector (Matching User Screenshot) -->
-  <div class="omnipromo-qty-wrapper">
-    <div class="omnipromo-qty-title">Quantity</div>
-    <div class="omnipromo-qty-control">
-      <button type="button" class="omnipromo-qty-btn" onclick="window.omnipromoAdjustQty(-1)" aria-label="Decrease quantity">−</button>
-      <span id="omnipromo-qty-num" class="omnipromo-qty-value">1</span>
-      <button type="button" class="omnipromo-qty-btn" onclick="window.omnipromoAdjustQty(1)" aria-label="Increase quantity">+</button>
-    </div>
-  </div>
-
-  <div class="omnipromo-divider">
-    <span class="omnipromo-divider-line"></span>
-    <span class="omnipromo-divider-title">Pilihan Paket Hemat (Diskon {{ dynamic_percent }}%)</span>
-    <span class="omnipromo-divider-line"></span>
-  </div>
-
-  <div class="omnipromo-tiers-list">
-    <!-- Tier 1: 2 Items -> Dynamic % OFF -->
-    {% liquid
-      assign qty_1 = 2
-      assign disc_pct_1 = dynamic_percent
-      assign orig_price_1 = base_price | times: qty_1
-      assign disc_amt_1 = orig_price_1 | times: disc_pct_1 | divided_by: 100
-      assign final_price_1 = orig_price_1 | minus: disc_amt_1
-    %}
-    <div class="omnipromo-tier-card" data-quantity="{{ qty_1 }}" onclick="window.omnipromoSelectTier(this, {{ qty_1 }})">
-      <div class="omnipromo-tier-left">
-        <input type="radio" name="omnipromo_tier_radio" class="omnipromo-radio" id="omnipromo_tier_1" value="{{ qty_1 }}">
-        <div class="omnipromo-tier-info">
-          <label for="omnipromo_tier_1" class="omnipromo-tier-label">Beli {{ qty_1 }} Item (Hemat {{ dynamic_percent }}%)</label>
-          <span class="omnipromo-badge">POPULAR • {{ dynamic_percent }}% OFF</span>
-        </div>
-      </div>
-      <div class="omnipromo-tier-right">
-        <div class="omnipromo-price-final" data-qty="{{ qty_1 }}" data-discount="{{ disc_pct_1 }}">
-          {{ final_price_1 | money }}
-        </div>
-        <div class="omnipromo-price-orig" data-qty="{{ qty_1 }}">
-          {{ orig_price_1 | money }}
-        </div>
-      </div>
-    </div>
-
-    <!-- Tier 2: 3 Items -> Dynamic % OFF -->
-    {% liquid
-      assign qty_2 = 3
-      assign disc_pct_2 = dynamic_percent
-      assign orig_price_2 = base_price | times: qty_2
-      assign disc_amt_2 = orig_price_2 | times: disc_pct_2 | divided_by: 100
-      assign final_price_2 = orig_price_2 | minus: disc_amt_2
-    %}
-    <div class="omnipromo-tier-card" data-quantity="{{ qty_2 }}" onclick="window.omnipromoSelectTier(this, {{ qty_2 }})">
-      <div class="omnipromo-tier-left">
-        <input type="radio" name="omnipromo_tier_radio" class="omnipromo-radio" id="omnipromo_tier_2" value="{{ qty_2 }}">
-        <div class="omnipromo-tier-info">
-          <label for="omnipromo_tier_2" class="omnipromo-tier-label">Beli {{ qty_2 }} Item (Best Value)</label>
-          <span class="omnipromo-badge">BEST VALUE • {{ dynamic_percent }}% OFF</span>
-        </div>
-      </div>
-      <div class="omnipromo-tier-right">
-        <div class="omnipromo-price-final" data-qty="{{ qty_2 }}" data-discount="{{ disc_pct_2 }}">
-          {{ final_price_2 | money }}
-        </div>
-        <div class="omnipromo-price-orig" data-qty="{{ qty_2 }}">
-          {{ orig_price_2 | money }}
-        </div>
-      </div>
-    </div>
-
-    <!-- Tier 3: 4 Items -> Dynamic % OFF -->
-    {% liquid
-      assign qty_3 = 4
-      assign disc_pct_3 = dynamic_percent
-      assign orig_price_3 = base_price | times: qty_3
-      assign disc_amt_3 = orig_price_3 | times: disc_pct_3 | divided_by: 100
-      assign final_price_3 = orig_price_3 | minus: disc_amt_3
-    %}
-    <div class="omnipromo-tier-card" data-quantity="{{ qty_3 }}" onclick="window.omnipromoSelectTier(this, {{ qty_3 }})">
-      <div class="omnipromo-tier-left">
-        <input type="radio" name="omnipromo_tier_radio" class="omnipromo-radio" id="omnipromo_tier_3" value="{{ qty_3 }}">
-        <div class="omnipromo-tier-info">
-          <label for="omnipromo_tier_3" class="omnipromo-tier-label">Beli {{ qty_3 }}+ Item (Maksimal)</label>
-          <span class="omnipromo-badge">MAX SAVINGS • {{ dynamic_percent }}% OFF</span>
-        </div>
-      </div>
-      <div class="omnipromo-tier-right">
-        <div class="omnipromo-price-final" data-qty="{{ qty_3 }}" data-discount="{{ disc_pct_3 }}">
-          {{ final_price_3 | money }}
-        </div>
-        <div class="omnipromo-price-orig" data-qty="{{ qty_3 }}">
-          {{ orig_price_3 | money }}
-        </div>
-      </div>
-    </div>
-  </div>
+<!-- Hidden quantity input for Shopify cart form submission -->
+<input type="hidden" name="quantity" id="omnipromo-form-quantity" value="1">
+{%- if is_test_mode -%}
+<div class="omnipromo-test-pill" style="{% unless is_design_mode %}display: none;{% endunless %} margin-bottom: 8px; padding: 4px 10px; background: #fef3c7; border: 1px solid #f59e0b; border-radius: 6px; font-size: 11px; font-weight: 600; color: #92400e; display: {% if is_design_mode %}inline-flex{% else %}none{% endif %}; align-items: center; gap: 6px; width: fit-content;">
+<span>🔒</span>
+<span>Mode Uji (Hanya terlihat saat pratinjau / tester)</span>
 </div>
-
+{%- endif -%}
+<!-- Promo Announcement Hero Banner -->
+<div class="omnipromo-hero-banner">
+<div class="omnipromo-hero-header">
+<span class="omnipromo-hero-icon">🔥</span>
+<span class="omnipromo-hero-badge">SPECIAL PROMO</span>
+<span class="omnipromo-hero-pill">Diskon Otomatis</span>
+</div>
+<div class="omnipromo-hero-title">{{ dynamic_title | upcase }} • DISKON {% if tiered_cfg_badge != blank %}{{ tiered_cfg_badge }}{% else %}{{ dynamic_percent }}% OFF{% endif %}</div>
+<div class="omnipromo-hero-desc">{% if tiered_cfg_subtitle != blank %}{{ tiered_cfg_subtitle }}{% else %}Beli 2 atau lebih langsung hemat <strong>Diskon {{ dynamic_percent }}%</strong>. Terpotong otomatis saat checkout tanpa perlu voucher!{% endif %}</div>
+</div>
+<!-- Quantity Selector (Matching User Screenshot) -->
+<div class="omnipromo-qty-wrapper">
+<div class="omnipromo-qty-title">Quantity</div>
+<div class="omnipromo-qty-control">
+<button type="button" class="omnipromo-qty-btn" onclick="window.omnipromoAdjustQty(-1)" aria-label="Decrease quantity">−</button>
+<span id="omnipromo-qty-num" class="omnipromo-qty-value">1</span>
+<button type="button" class="omnipromo-qty-btn" onclick="window.omnipromoAdjustQty(1)" aria-label="Increase quantity">+</button>
+</div>
+</div>
+<div class="omnipromo-divider">
+<span class="omnipromo-divider-line"></span>
+<span class="omnipromo-divider-title">Pilihan Paket Hemat (Diskon {{ dynamic_percent }}%)</span>
+<span class="omnipromo-divider-line"></span>
+</div>
+<div class="omnipromo-tiers-list">
+<!-- Tier 1: 2 Items -> Dynamic % OFF -->
+{% liquid
+assign qty_1 = 2
+assign disc_pct_1 = dynamic_percent
+assign orig_price_1 = base_price | times: qty_1
+assign disc_amt_1 = orig_price_1 | times: disc_pct_1 | divided_by: 100
+assign final_price_1 = orig_price_1 | minus: disc_amt_1
+%}
+<div class="omnipromo-tier-card" data-quantity="{{ qty_1 }}" onclick="window.omnipromoSelectTier(this, {{ qty_1 }})">
+<div class="omnipromo-tier-left">
+<input type="radio" name="omnipromo_tier_radio" class="omnipromo-radio" id="omnipromo_tier_1" value="{{ qty_1 }}">
+<div class="omnipromo-tier-info">
+<label for="omnipromo_tier_1" class="omnipromo-tier-label">Beli {{ qty_1 }} Item (Hemat {{ dynamic_percent }}%)</label>
+<span class="omnipromo-badge">POPULAR • {{ dynamic_percent }}% OFF</span>
+</div>
+</div>
+<div class="omnipromo-tier-right">
+<div class="omnipromo-price-final" data-qty="{{ qty_1 }}" data-discount="{{ disc_pct_1 }}">
+{{ final_price_1 | money }}
+</div>
+<div class="omnipromo-price-orig" data-qty="{{ qty_1 }}">
+{{ orig_price_1 | money }}
+</div>
+</div>
+</div>
+<!-- Tier 2: 3 Items -> Dynamic % OFF -->
+{% liquid
+assign qty_2 = 3
+assign disc_pct_2 = dynamic_percent
+assign orig_price_2 = base_price | times: qty_2
+assign disc_amt_2 = orig_price_2 | times: disc_pct_2 | divided_by: 100
+assign final_price_2 = orig_price_2 | minus: disc_amt_2
+%}
+<div class="omnipromo-tier-card" data-quantity="{{ qty_2 }}" onclick="window.omnipromoSelectTier(this, {{ qty_2 }})">
+<div class="omnipromo-tier-left">
+<input type="radio" name="omnipromo_tier_radio" class="omnipromo-radio" id="omnipromo_tier_2" value="{{ qty_2 }}">
+<div class="omnipromo-tier-info">
+<label for="omnipromo_tier_2" class="omnipromo-tier-label">Beli {{ qty_2 }} Item (Best Value)</label>
+<span class="omnipromo-badge">BEST VALUE • {{ dynamic_percent }}% OFF</span>
+</div>
+</div>
+<div class="omnipromo-tier-right">
+<div class="omnipromo-price-final" data-qty="{{ qty_2 }}" data-discount="{{ disc_pct_2 }}">
+{{ final_price_2 | money }}
+</div>
+<div class="omnipromo-price-orig" data-qty="{{ qty_2 }}">
+{{ orig_price_2 | money }}
+</div>
+</div>
+</div>
+<!-- Tier 3: 4 Items -> Dynamic % OFF -->
+{% liquid
+assign qty_3 = 4
+assign disc_pct_3 = dynamic_percent
+assign orig_price_3 = base_price | times: qty_3
+assign disc_amt_3 = orig_price_3 | times: disc_pct_3 | divided_by: 100
+assign final_price_3 = orig_price_3 | minus: disc_amt_3
+%}
+<div class="omnipromo-tier-card" data-quantity="{{ qty_3 }}" onclick="window.omnipromoSelectTier(this, {{ qty_3 }})">
+<div class="omnipromo-tier-left">
+<input type="radio" name="omnipromo_tier_radio" class="omnipromo-radio" id="omnipromo_tier_3" value="{{ qty_3 }}">
+<div class="omnipromo-tier-info">
+<label for="omnipromo_tier_3" class="omnipromo-tier-label">Beli {{ qty_3 }}+ Item (Maksimal)</label>
+<span class="omnipromo-badge">MAX SAVINGS • {{ dynamic_percent }}% OFF</span>
+</div>
+</div>
+<div class="omnipromo-tier-right">
+<div class="omnipromo-price-final" data-qty="{{ qty_3 }}" data-discount="{{ disc_pct_3 }}">
+{{ final_price_3 | money }}
+</div>
+<div class="omnipromo-price-orig" data-qty="{{ qty_3 }}">
+{{ orig_price_3 | money }}
+</div>
+</div>
+</div>
+</div>
+</div>
 <style>
-  #omnipromo-tiered-widget style,
-  #omnipromo-tiered-widget script,
-  .omnipromo-tiered-container style,
-  .omnipromo-tiered-container script {
-    display: none !important;
-  }
-
-  /* Test Mode Visibility: Hidden from public storefront unless authorized */
-  .omnipromo-tiered-container.omnipromo-mode-test:not(.omnipromo-test-authorized) {
-    display: none !important;
-  }
-
-  .omnipromo-tiered-container {
-    width: 100% !important;
-    margin: 12px 0 18px 0 !important;
-    display: block !important;
-    box-sizing: border-box !important;
-    font-family: inherit;
-  }
-
-  .omnipromo-hero-banner {
-    background: linear-gradient(135deg, #fff5f5 0%, #fee2e2 100%) !important;
-    border: 1.5px solid #fecdd3 !important;
-    border-radius: 10px !important;
-    padding: 10px 14px !important;
-    margin-bottom: 14px !important;
-    box-sizing: border-box !important;
-  }
-  .omnipromo-hero-header {
-    display: flex !important;
-    align-items: center !important;
-    gap: 6px !important;
-    margin-bottom: 4px !important;
-  }
-  .omnipromo-hero-icon {
-    font-size: 13px !important;
-  }
-  .omnipromo-hero-badge {
-    background: #d31e47 !important;
-    color: #ffffff !important;
-    font-size: 9.5px !important;
-    font-weight: 800 !important;
-    letter-spacing: 0.5px !important;
-    padding: 2px 6px !important;
-    border-radius: 4px !important;
-    text-transform: uppercase !important;
-  }
-  .omnipromo-hero-pill {
-    background: #ffffff !important;
-    color: #9f1239 !important;
-    border: 1px solid #fecdd3 !important;
-    font-size: 9.5px !important;
-    font-weight: 700 !important;
-    padding: 1.5px 6px !important;
-    border-radius: 10px !important;
-  }
-  .omnipromo-hero-title {
-    font-size: 12.5px !important;
-    font-weight: 800 !important;
-    color: #881337 !important;
-    letter-spacing: 0.2px !important;
-    margin-bottom: 2px !important;
-  }
-  .omnipromo-hero-desc {
-    font-size: 11px !important;
-    color: #4b5563 !important;
-    line-height: 1.35 !important;
-  }
-  .omnipromo-hero-desc strong {
-    color: #d31e47 !important;
-  }
-
-  .omnipromo-qty-wrapper {
-    margin-bottom: 12px;
-    display: block !important;
-  }
-
-  .omnipromo-qty-title {
-    font-size: 12px;
-    color: #475569;
-    font-weight: 600;
-    margin-bottom: 6px;
-  }
-
-  .omnipromo-qty-control {
-    display: inline-flex !important;
-    align-items: center;
-    border: 1px solid #cbd5e1;
-    border-radius: 6px;
-    background: #ffffff;
-    height: 36px;
-    box-sizing: border-box;
-  }
-
-  .omnipromo-qty-btn {
-    border: none !important;
-    background: transparent !important;
-    padding: 0 12px !important;
-    font-size: 16px !important;
-    color: #475569 !important;
-    cursor: pointer;
-    line-height: 1 !important;
-    display: flex !important;
-    align-items: center;
-    justify-content: center;
-    height: 100% !important;
-    user-select: none;
-    transition: background 0.15s ease;
-  }
-
-  .omnipromo-qty-btn:hover {
-    background: #f1f5f9 !important;
-  }
-
-  .omnipromo-qty-value {
-    min-width: 32px;
-    text-align: center;
-    font-size: 13px;
-    font-weight: 700;
-    color: #0f172a;
-    display: inline-block;
-  }
-
-  .omnipromo-divider {
-    display: flex !important;
-    align-items: center;
-    justify-content: center;
-    gap: 12px;
-    margin: 14px 0 12px 0 !important;
-  }
-
-  .omnipromo-divider-line {
-    flex: 1;
-    height: 1px;
-    background-color: #e2e8f0;
-  }
-
-  .omnipromo-divider-title {
-    font-size: 12px;
-    font-weight: 700;
-    color: #0f172a;
-    letter-spacing: 0.3px;
-    text-transform: capitalize;
-  }
-
-  .omnipromo-tiers-list {
-    display: flex !important;
-    flex-direction: column !important;
-    gap: 8px !important;
-    margin-bottom: 18px !important;
-  }
-
-  .omnipromo-tier-card {
-    display: flex !important;
-    align-items: center;
-    justify-content: space-between;
-    padding: 9px 12px;
-    border: 1px solid #e2e8f0;
-    border-radius: 8px;
-    background-color: #ffffff;
-    cursor: pointer;
-    transition: all 0.15s ease-in-out;
-    user-select: none;
-    box-sizing: border-box;
-    width: 100% !important;
-  }
-
-  .omnipromo-tier-card:hover {
-    border-color: #cbd5e1;
-    background-color: #f8fafc;
-  }
-
-  .omnipromo-tier-card.active {
-    border: 1.5px solid #d31e47 !important;
-    background-color: #fff8f8 !important;
-    box-shadow: 0 2px 6px rgba(211, 30, 71, 0.08);
-    padding: 8.5px 11.5px;
-  }
-  .omnipromo-tier-card.active .omnipromo-radio {
-    accent-color: #d31e47 !important;
-  }
-
-  .omnipromo-tier-left {
-    display: flex;
-    align-items: center;
-    gap: 10px;
-  }
-
-  .omnipromo-radio {
-    width: 16px;
-    height: 16px;
-    cursor: pointer;
-    accent-color: #0f172a;
-    margin: 0;
-    pointer-events: none;
-  }
-
-  .omnipromo-tier-info {
-    display: flex;
-    flex-direction: column;
-    align-items: flex-start;
-    gap: 3px;
-  }
-
-  .omnipromo-tier-label {
-    font-size: 12.5px;
-    font-weight: 600;
-    color: #1e293b;
-    cursor: pointer;
-    margin: 0;
-  }
-
-  .omnipromo-badge {
-    display: inline-block;
-    background-color: #16a34a;
-    color: #ffffff;
-    font-size: 10px;
-    font-weight: 700;
-    padding: 1.5px 6px;
-    border-radius: 6px;
-    line-height: 1.3;
-  }
-
-  .omnipromo-tier-right {
-    text-align: right;
-  }
-
-  .omnipromo-price-final {
-    font-size: 13.5px;
-    font-weight: 700;
-    color: #0f172a;
-    letter-spacing: -0.01em;
-  }
-
-  .omnipromo-price-orig {
-    font-size: 11px;
-    color: #94a3b8;
-    text-decoration: line-through;
-    margin-top: 1px;
-  }
-
-  /* Buy It Now Button */
-  .omnipromo-buy-now-btn {
-    width: 100% !important;
-    max-width: 100% !important;
-    background-color: #0f172a !important;
-    color: #ffffff !important;
-    border: none !important;
-    border-radius: 24px !important;
-    height: 42px !important;
-    min-height: 42px !important;
-    font-family: 'Eina01-Bold', sans-serif !important;
-    font-size: 13px !important;
-    font-weight: 700 !important;
-    letter-spacing: 0.5px !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    cursor: pointer !important;
-    margin: 0 0 10px 0 !important;
-    transition: all 0.2s ease !important;
-    text-transform: uppercase !important;
-    box-sizing: border-box !important;
-  }
-
-  .omnipromo-buy-now-btn:hover {
-    background-color: #1e293b !important;
-    transform: translateY(-1px);
-    box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
-  }
-
-  .omnipromo-buy-now-btn[disabled] {
-    background-color: #f1f5f9 !important;
-    border: 1.5px solid #cbd5e1 !important;
-    color: #334155 !important;
-    opacity: 1 !important;
-    cursor: not-allowed !important;
-    transform: none !important;
-    box-shadow: none !important;
-    font-weight: 700 !important;
-  }
+#omnipromo-tiered-widget style,
+#omnipromo-tiered-widget script,
+.omnipromo-tiered-container style,
+.omnipromo-tiered-container script {
+display: none !important;
+}
+/* Test Mode Visibility: Hidden from public storefront unless authorized */
+.omnipromo-tiered-container.omnipromo-mode-test:not(.omnipromo-test-authorized) {
+display: none !important;
+}
+.omnipromo-tiered-container {
+width: 100% !important;
+margin: 12px 0 18px 0 !important;
+display: block !important;
+box-sizing: border-box !important;
+font-family: inherit;
+}
+.omnipromo-hero-banner {
+background: linear-gradient(135deg, #fff5f5 0%, #fee2e2 100%) !important;
+border: 1.5px solid #fecdd3 !important;
+border-radius: 10px !important;
+padding: 10px 14px !important;
+margin-bottom: 14px !important;
+box-sizing: border-box !important;
+}
+.omnipromo-hero-header {
+display: flex !important;
+align-items: center !important;
+gap: 6px !important;
+margin-bottom: 4px !important;
+}
+.omnipromo-hero-icon {
+font-size: 13px !important;
+}
+.omnipromo-hero-badge {
+background: #d31e47 !important;
+color: #ffffff !important;
+font-size: 9.5px !important;
+font-weight: 800 !important;
+letter-spacing: 0.5px !important;
+padding: 2px 6px !important;
+border-radius: 4px !important;
+text-transform: uppercase !important;
+}
+.omnipromo-hero-pill {
+background: #ffffff !important;
+color: #9f1239 !important;
+border: 1px solid #fecdd3 !important;
+font-size: 9.5px !important;
+font-weight: 700 !important;
+padding: 1.5px 6px !important;
+border-radius: 10px !important;
+}
+.omnipromo-hero-title {
+font-size: 12.5px !important;
+font-weight: 800 !important;
+color: #881337 !important;
+letter-spacing: 0.2px !important;
+margin-bottom: 2px !important;
+}
+.omnipromo-hero-desc {
+font-size: 11px !important;
+color: #4b5563 !important;
+line-height: 1.35 !important;
+}
+.omnipromo-hero-desc strong {
+color: #d31e47 !important;
+}
+.omnipromo-qty-wrapper {
+margin-bottom: 12px;
+display: block !important;
+}
+.omnipromo-qty-title {
+font-size: 12px;
+color: #475569;
+font-weight: 600;
+margin-bottom: 6px;
+}
+.omnipromo-qty-control {
+display: inline-flex !important;
+align-items: center;
+border: 1px solid #cbd5e1;
+border-radius: 6px;
+background: #ffffff;
+height: 36px;
+box-sizing: border-box;
+}
+.omnipromo-qty-btn {
+border: none !important;
+background: transparent !important;
+padding: 0 12px !important;
+font-size: 16px !important;
+color: #475569 !important;
+cursor: pointer;
+line-height: 1 !important;
+display: flex !important;
+align-items: center;
+justify-content: center;
+height: 100% !important;
+user-select: none;
+transition: background 0.15s ease;
+}
+.omnipromo-qty-btn:hover {
+background: #f1f5f9 !important;
+}
+.omnipromo-qty-value {
+min-width: 32px;
+text-align: center;
+font-size: 13px;
+font-weight: 700;
+color: #0f172a;
+display: inline-block;
+}
+.omnipromo-divider {
+display: flex !important;
+align-items: center;
+justify-content: center;
+gap: 12px;
+margin: 14px 0 12px 0 !important;
+}
+.omnipromo-divider-line {
+flex: 1;
+height: 1px;
+background-color: #e2e8f0;
+}
+.omnipromo-divider-title {
+font-size: 12px;
+font-weight: 700;
+color: #0f172a;
+letter-spacing: 0.3px;
+text-transform: capitalize;
+}
+.omnipromo-tiers-list {
+display: flex !important;
+flex-direction: column !important;
+gap: 8px !important;
+margin-bottom: 18px !important;
+}
+.omnipromo-tier-card {
+display: flex !important;
+align-items: center;
+justify-content: space-between;
+padding: 9px 12px;
+border: 1px solid #e2e8f0;
+border-radius: 8px;
+background-color: #ffffff;
+cursor: pointer;
+transition: all 0.15s ease-in-out;
+user-select: none;
+box-sizing: border-box;
+width: 100% !important;
+}
+.omnipromo-tier-card:hover {
+border-color: #cbd5e1;
+background-color: #f8fafc;
+}
+.omnipromo-tier-card.active {
+border: 1.5px solid #d31e47 !important;
+background-color: #fff8f8 !important;
+box-shadow: 0 2px 6px rgba(211, 30, 71, 0.08);
+padding: 8.5px 11.5px;
+}
+.omnipromo-tier-card.active .omnipromo-radio {
+accent-color: #d31e47 !important;
+}
+.omnipromo-tier-left {
+display: flex;
+align-items: center;
+gap: 10px;
+}
+.omnipromo-radio {
+width: 16px;
+height: 16px;
+cursor: pointer;
+accent-color: #0f172a;
+margin: 0;
+pointer-events: none;
+}
+.omnipromo-tier-info {
+display: flex;
+flex-direction: column;
+align-items: flex-start;
+gap: 3px;
+}
+.omnipromo-tier-label {
+font-size: 12.5px;
+font-weight: 600;
+color: #1e293b;
+cursor: pointer;
+margin: 0;
+}
+.omnipromo-badge {
+display: inline-block;
+background-color: #16a34a;
+color: #ffffff;
+font-size: 10px;
+font-weight: 700;
+padding: 1.5px 6px;
+border-radius: 6px;
+line-height: 1.3;
+}
+.omnipromo-tier-right {
+text-align: right;
+}
+.omnipromo-price-final {
+font-size: 13.5px;
+font-weight: 700;
+color: #0f172a;
+letter-spacing: -0.01em;
+}
+.omnipromo-price-orig {
+font-size: 11px;
+color: #94a3b8;
+text-decoration: line-through;
+margin-top: 1px;
+}
+/* Buy It Now Button */
+.omnipromo-buy-now-btn {
+width: 100% !important;
+max-width: 100% !important;
+background-color: #0f172a !important;
+color: #ffffff !important;
+border: none !important;
+border-radius: 24px !important;
+height: 42px !important;
+min-height: 42px !important;
+font-family: 'Eina01-Bold', sans-serif !important;
+font-size: 13px !important;
+font-weight: 700 !important;
+letter-spacing: 0.5px !important;
+display: flex !important;
+align-items: center !important;
+justify-content: center !important;
+cursor: pointer !important;
+margin: 0 0 10px 0 !important;
+transition: all 0.2s ease !important;
+text-transform: uppercase !important;
+box-sizing: border-box !important;
+}
+.omnipromo-buy-now-btn:hover {
+background-color: #1e293b !important;
+transform: translateY(-1px);
+box-shadow: 0 4px 12px rgba(15, 23, 42, 0.15);
+}
+.omnipromo-buy-now-btn[disabled] {
+background-color: #f1f5f9 !important;
+border: 1.5px solid #cbd5e1 !important;
+color: #334155 !important;
+opacity: 1 !important;
+cursor: not-allowed !important;
+transform: none !important;
+box-shadow: none !important;
+font-weight: 700 !important;
+}
 </style>
-
 <script>
-  (function () {
-    window.omnipromoAdjustQty = function (delta) {
-      const numEl = document.getElementById('omnipromo-qty-num');
-      let currentVal = parseInt(numEl?.innerText || '1', 10);
-      let newVal = Math.max(1, currentVal + delta);
-      if (numEl) numEl.innerText = newVal;
-
-      const hiddenQty = document.getElementById('omnipromo-form-quantity');
-      if (hiddenQty) hiddenQty.value = newVal;
-
-      const qtyInput = document.querySelector('form[data-type="add-to-cart-form"] input[name="quantity"]') ||
-                       document.querySelector('form[action*="/cart/add"] input[name="quantity"]');
-      if (qtyInput && qtyInput !== hiddenQty) {
-        qtyInput.value = newVal;
-        qtyInput.dispatchEvent(new Event('change', { bubbles: true }));
-        qtyInput.dispatchEvent(new Event('input', { bubbles: true }));
-      }
-
-      const container = document.getElementById('omnipromo-tiered-widget');
-      if (!container) return;
-      const allCards = container.querySelectorAll('.omnipromo-tier-card');
-      allCards.forEach(card => {
-        const cardQty = parseInt(card.getAttribute('data-quantity'), 10);
-        const radio = card.querySelector('.omnipromo-radio');
-        if (cardQty === newVal) {
-          card.classList.add('active');
-          if (radio) radio.checked = true;
-        } else {
-          card.classList.remove('active');
-          if (radio) radio.checked = false;
-        }
-      });
-    };
-
-    window.omnipromoSelectTier = function (element, qty) {
-      const container = document.getElementById('omnipromo-tiered-widget');
-      if (!container) return;
-
-      const isAlreadyActive = element.classList.contains('active');
-      const allCards = container.querySelectorAll('.omnipromo-tier-card');
-      const radio = element.querySelector('.omnipromo-radio');
-      const numEl = document.getElementById('omnipromo-qty-num');
-      const hiddenQty = document.getElementById('omnipromo-form-quantity');
-      const qtyInput = document.querySelector('form[data-type="add-to-cart-form"] input[name="quantity"]') ||
-                       document.querySelector('form[action*="/cart/add"] input[name="quantity"]');
-
-      if (isAlreadyActive) {
-        // Deselect -> reset to 1
-        element.classList.remove('active');
-        if (radio) radio.checked = false;
-        if (numEl) numEl.innerText = 1;
-        if (hiddenQty) hiddenQty.value = 1;
-        if (qtyInput && qtyInput !== hiddenQty) {
-          qtyInput.value = 1;
-          qtyInput.dispatchEvent(new Event('change', { bubbles: true }));
-          qtyInput.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-      } else {
-        // Select this tier
-        allCards.forEach(c => {
-          c.classList.remove('active');
-          const r = c.querySelector('.omnipromo-radio');
-          if (r) r.checked = false;
-        });
-
-        element.classList.add('active');
-        if (radio) radio.checked = true;
-        if (numEl) numEl.innerText = qty;
-        if (hiddenQty) hiddenQty.value = qty;
-
-        if (qtyInput && qtyInput !== hiddenQty) {
-          qtyInput.value = qty;
-          qtyInput.dispatchEvent(new Event('change', { bubbles: true }));
-          qtyInput.dispatchEvent(new Event('input', { bubbles: true }));
-        }
-      }
-    };
-
-    window.omnipromoBuyNow = function () {
-      const form = document.querySelector('form[data-type="add-to-cart-form"]') ||
-                   document.querySelector('form[action*="/cart/add"]') ||
-                   document.querySelector('form[action="/cart/add"]');
-      const variantIdInput = form ? form.querySelector('input[name="id"]') : null;
-      const variantId = variantIdInput ? variantIdInput.value : '{{ current_variant.id }}';
-      const qtyInput = document.getElementById('omnipromo-form-quantity');
-      const qty = parseInt(qtyInput?.value || document.getElementById('omnipromo-qty-num')?.innerText || '1', 10);
-
-      if (!variantId) {
-        alert('Silakan pilih varian produk terlebih dahulu.');
-        return;
-      }
-
-      const btn = document.getElementById('omnipromo-buy-it-now-btn');
-      if (btn) {
-        btn.disabled = true;
-        btn.innerText = 'PROCESSING...';
-      }
-
-      // Shopify Cart Permalink: checkouts ONLY this product & quantity directly,
-      // without mixing or including other items previously stored in the cart
-      window.location.href = '/cart/' + encodeURIComponent(variantId) + ':' + encodeURIComponent(qty);
-    };
-
-    // Auto-sync with theme's quantity input changes
-    document.addEventListener('DOMContentLoaded', function () {
-      const qtyInput = document.querySelector('form[data-type="add-to-cart-form"] input[name="quantity"]') ||
-                       document.querySelector('form[action*="/cart/add"] input[name="quantity"]');
-      if (qtyInput) {
-        qtyInput.addEventListener('change', function () {
-          const val = parseInt(this.value, 10);
-          const numEl = document.getElementById('omnipromo-qty-num');
-          if (numEl) numEl.innerText = val;
-          const hiddenQty = document.getElementById('omnipromo-form-quantity');
-          if (hiddenQty) hiddenQty.value = val;
-
-          const container = document.getElementById('omnipromo-tiered-widget');
-          if (!container) return;
-          const allCards = container.querySelectorAll('.omnipromo-tier-card');
-
-          allCards.forEach(card => {
-            const cardQty = parseInt(card.getAttribute('data-quantity'), 10);
-            const radio = card.querySelector('.omnipromo-radio');
-            if (cardQty === val) {
-              card.classList.add('active');
-              if (radio) radio.checked = true;
-            } else {
-              card.classList.remove('active');
-              if (radio) radio.checked = false;
-            }
-          });
-        });
-      }
-    });
-
-    // Check if URL has test mode / preview parameter
-    try {
-      var search = window.location.search;
-      var params = new URLSearchParams(search);
-      var isTestParam = params.get('test_promo') === '1' || 
-                        params.get('test_mode') === 'true' || 
-                        params.get('test_mode') === '1' || 
-                        params.get('preview_discount') === '1' ||
-                        params.get('preview_theme_id') !== null;
-
-      var tieredWidgets = document.querySelectorAll('.omnipromo-tiered-container.omnipromo-mode-test');
-      tieredWidgets.forEach(function(wrap) {
-        if (isTestParam) {
-          wrap.classList.add('omnipromo-test-authorized');
-          var badge = wrap.querySelector('.omnipromo-test-pill');
-          if (badge) {
-            badge.style.display = 'inline-flex';
-          }
-        }
-      });
-    } catch (e) {}
-  })();
+(function () {
+window.omnipromoAdjustQty = function (delta) {
+const numEl = document.getElementById('omnipromo-qty-num');
+let currentVal = parseInt(numEl?.innerText || '1', 10);
+let newVal = Math.max(1, currentVal + delta);
+if (numEl) numEl.innerText = newVal;
+const hiddenQty = document.getElementById('omnipromo-form-quantity');
+if (hiddenQty) hiddenQty.value = newVal;
+const qtyInput = document.querySelector('form[data-type="add-to-cart-form"] input[name="quantity"]') ||
+document.querySelector('form[action*="/cart/add"] input[name="quantity"]');
+if (qtyInput && qtyInput !== hiddenQty) {
+qtyInput.value = newVal;
+qtyInput.dispatchEvent(new Event('change', { bubbles: true }));
+qtyInput.dispatchEvent(new Event('input', { bubbles: true }));
+}
+const container = document.getElementById('omnipromo-tiered-widget');
+if (!container) return;
+const allCards = container.querySelectorAll('.omnipromo-tier-card');
+allCards.forEach(card => {
+const cardQty = parseInt(card.getAttribute('data-quantity'), 10);
+const radio = card.querySelector('.omnipromo-radio');
+if (cardQty === newVal) {
+card.classList.add('active');
+if (radio) radio.checked = true;
+} else {
+card.classList.remove('active');
+if (radio) radio.checked = false;
+}
+});
+};
+window.omnipromoSelectTier = function (element, qty) {
+const container = document.getElementById('omnipromo-tiered-widget');
+if (!container) return;
+const isAlreadyActive = element.classList.contains('active');
+const allCards = container.querySelectorAll('.omnipromo-tier-card');
+const radio = element.querySelector('.omnipromo-radio');
+const numEl = document.getElementById('omnipromo-qty-num');
+const hiddenQty = document.getElementById('omnipromo-form-quantity');
+const qtyInput = document.querySelector('form[data-type="add-to-cart-form"] input[name="quantity"]') ||
+document.querySelector('form[action*="/cart/add"] input[name="quantity"]');
+if (isAlreadyActive) {
+// Deselect -> reset to 1
+element.classList.remove('active');
+if (radio) radio.checked = false;
+if (numEl) numEl.innerText = 1;
+if (hiddenQty) hiddenQty.value = 1;
+if (qtyInput && qtyInput !== hiddenQty) {
+qtyInput.value = 1;
+qtyInput.dispatchEvent(new Event('change', { bubbles: true }));
+qtyInput.dispatchEvent(new Event('input', { bubbles: true }));
+}
+} else {
+// Select this tier
+allCards.forEach(c => {
+c.classList.remove('active');
+const r = c.querySelector('.omnipromo-radio');
+if (r) r.checked = false;
+});
+element.classList.add('active');
+if (radio) radio.checked = true;
+if (numEl) numEl.innerText = qty;
+if (hiddenQty) hiddenQty.value = qty;
+if (qtyInput && qtyInput !== hiddenQty) {
+qtyInput.value = qty;
+qtyInput.dispatchEvent(new Event('change', { bubbles: true }));
+qtyInput.dispatchEvent(new Event('input', { bubbles: true }));
+}
+}
+};
+window.omnipromoBuyNow = function () {
+const form = document.querySelector('form[data-type="add-to-cart-form"]') ||
+document.querySelector('form[action*="/cart/add"]') ||
+document.querySelector('form[action="/cart/add"]');
+const variantIdInput = form ? form.querySelector('input[name="id"]') : null;
+const variantId = variantIdInput ? variantIdInput.value : '{{ current_variant.id }}';
+const qtyInput = document.getElementById('omnipromo-form-quantity');
+const qty = parseInt(qtyInput?.value || document.getElementById('omnipromo-qty-num')?.innerText || '1', 10);
+if (!variantId) {
+alert('Silakan pilih varian produk terlebih dahulu.');
+return;
+}
+const btn = document.getElementById('omnipromo-buy-it-now-btn');
+if (btn) {
+btn.disabled = true;
+btn.innerText = 'PROCESSING...';
+}
+// Shopify Cart Permalink: checkouts ONLY this product & quantity directly,
+// without mixing or including other items previously stored in the cart
+window.location.href = '/cart/' + encodeURIComponent(variantId) + ':' + encodeURIComponent(qty);
+};
+// Auto-sync with theme's quantity input changes
+document.addEventListener('DOMContentLoaded', function () {
+const qtyInput = document.querySelector('form[data-type="add-to-cart-form"] input[name="quantity"]') ||
+document.querySelector('form[action*="/cart/add"] input[name="quantity"]');
+if (qtyInput) {
+qtyInput.addEventListener('change', function () {
+const val = parseInt(this.value, 10);
+const numEl = document.getElementById('omnipromo-qty-num');
+if (numEl) numEl.innerText = val;
+const hiddenQty = document.getElementById('omnipromo-form-quantity');
+if (hiddenQty) hiddenQty.value = val;
+const container = document.getElementById('omnipromo-tiered-widget');
+if (!container) return;
+const allCards = container.querySelectorAll('.omnipromo-tier-card');
+allCards.forEach(card => {
+const cardQty = parseInt(card.getAttribute('data-quantity'), 10);
+const radio = card.querySelector('.omnipromo-radio');
+if (cardQty === val) {
+card.classList.add('active');
+if (radio) radio.checked = true;
+} else {
+card.classList.remove('active');
+if (radio) radio.checked = false;
+}
+});
+});
+}
+});
+// Check if URL has test mode / preview parameter
+try {
+var search = window.location.search;
+var params = new URLSearchParams(search);
+var isTestParam = params.get('test_promo') === '1' ||
+params.get('test_mode') === 'true' ||
+params.get('test_mode') === '1' ||
+params.get('preview_discount') === '1' ||
+params.get('preview_theme_id') !== null;
+var tieredWidgets = document.querySelectorAll('.omnipromo-tiered-container.omnipromo-mode-test');
+tieredWidgets.forEach(function(wrap) {
+if (isTestParam) {
+wrap.classList.add('omnipromo-test-authorized');
+var badge = wrap.querySelector('.omnipromo-test-pill');
+if (badge) {
+badge.style.display = 'inline-flex';
+}
+}
+});
+} catch (e) {}
+})();
 </script>

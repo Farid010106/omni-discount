@@ -12,12 +12,14 @@ import {
   FreeGiftCheckoutCampaignUrlCard,
   FreeGiftCheckoutSidebar,
 } from "../components/FreeGiftBogoSection";
-import { stripPromoChannelPrefix, buildBxgyData, formatDiscountDisplayValues, I18N } from "../utils/promoHelpers";
+import { stripPromoChannelPrefix, buildBxgyData, formatDiscountDisplayValues, compareDiscounts, I18N } from "../utils/promoHelpers";
+import { PromoSortMenu } from "../components/PromoSortMenu";
 import {
   syncProductDiscountMetafield,
   syncShopGlobalDiscountMetafield,
   getThemeSyncPaths,
   syncAllDiscountsToStorefront,
+  bulkAddShopifyRedeemCodes,
 } from "../utils/promoStorefrontSync.server";
 
 export { stripPromoChannelPrefix };
@@ -56,6 +58,12 @@ export const loader = async ({ request }) => {
             value
           }
           bxgyValueMeta: metafield(namespace: "custom", key: "bxgy_value_config") {
+            value
+          }
+          checkoutExtMeta: metafield(namespace: "custom", key: "checkout_extension_id") {
+            value
+          }
+          promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
             value
           }
           codeDiscount {
@@ -193,6 +201,12 @@ export const loader = async ({ request }) => {
             value
           }
           bxgyValueMeta: metafield(namespace: "custom", key: "bxgy_value_config") {
+            value
+          }
+          checkoutExtMeta: metafield(namespace: "custom", key: "checkout_extension_id") {
+            value
+          }
+          promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
             value
           }
           automaticDiscount {
@@ -324,11 +338,12 @@ export const loader = async ({ request }) => {
           handle
         }
       }
-      products(first: 50) {
+      products(first: 250) {
         nodes {
           id
           title
           handle
+          status
           featuredImage {
             url
           }
@@ -336,6 +351,7 @@ export const loader = async ({ request }) => {
             nodes {
               id
               price
+              availableForSale
             }
           }
         }
@@ -353,6 +369,12 @@ export const loader = async ({ request }) => {
             value
           }
           bxgyValueMeta: metafield(namespace: "custom", key: "bxgy_value_config") {
+            value
+          }
+          checkoutExtMeta: metafield(namespace: "custom", key: "checkout_extension_id") {
+            value
+          }
+          promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
             value
           }
           codeDiscount {
@@ -492,6 +514,12 @@ export const loader = async ({ request }) => {
           bxgyValueMeta: metafield(namespace: "custom", key: "bxgy_value_config") {
             value
           }
+          checkoutExtMeta: metafield(namespace: "custom", key: "checkout_extension_id") {
+            value
+          }
+          promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
+            value
+          }
           automaticDiscount {
             __typename
             ... on DiscountAutomaticBasic {
@@ -610,12 +638,28 @@ export const loader = async ({ request }) => {
   let shop = { name: "American Tourister", currencyCode: "IDR", myshopifyDomain: "" };
   let displayConfig = null;
   let ordersScopeMissing = false;
+  let checkoutProfiles = [];
 
-  // Query recent Shopify Orders in parallel with main discounts query to keep reload fast
+  // Query recent Shopify Orders and Checkout Profiles in parallel with main discounts query to keep reload fast
   const orderCodeCounts = {};
   const orderAutoTitleCounts = {};
   const orderAutoCleanTitleCounts = {};
   const activeQuery = isProductsCached ? queryDiscountsOnly : query;
+
+  const checkoutProfilesPromise = admin
+    .graphql(`#graphql
+      query GetCheckoutProfilesForFreeGift {
+        checkoutProfiles(first: 15) {
+          nodes {
+            id
+            name
+            isPublished
+          }
+        }
+      }
+    `)
+    .then((r) => r.json())
+    .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
 
   const ordersPromise = admin
     .graphql(`#graphql
@@ -643,7 +687,21 @@ export const loader = async ({ request }) => {
 
   const mainQueryPromise = admin.graphql(activeQuery);
 
-  const [ordersJson, response] = await Promise.all([ordersPromise, mainQueryPromise]);
+  const [ordersJson, profilesJson, response] = await Promise.all([ordersPromise, checkoutProfilesPromise, mainQueryPromise]);
+
+  try {
+    const profileNodes = profilesJson?.data?.checkoutProfiles?.nodes || [];
+    if (Array.isArray(profileNodes)) {
+      checkoutProfiles = profileNodes.map((p) => ({
+        id: p.id,
+        numericId: String(p.id || "").split("/").pop(),
+        name: p.name || "Checkout Profile",
+        isPublished: Boolean(p.isPublished),
+      }));
+    }
+  } catch (profErr) {
+    console.warn("Checkout profiles query warning:", profErr?.message);
+  }
 
   try {
     if (ordersJson?._fetchError) {
@@ -708,15 +766,20 @@ export const loader = async ({ request }) => {
           title: c.title,
           handle: c.handle,
         }));
-        products = (data.data.products?.nodes || []).map((p) => ({
-          id: p.id,
-          title: p.title,
-          handle: p.handle,
-          imageUrl: p.featuredImage?.url || null,
-          price: p.variants?.nodes?.[0]?.price || "0",
-          variantId: p.variants?.nodes?.[0]?.id ? p.variants.nodes[0].id.replace("gid://shopify/ProductVariant/", "") : "",
-          variantCount: p.variants?.nodes?.length || 1,
-        }));
+        products = (data.data.products?.nodes || []).map((p) => {
+          const availVar = (p.variants?.nodes || []).find((v) => v.availableForSale) || p.variants?.nodes?.[0];
+          return {
+            id: p.id,
+            title: p.title,
+            handle: p.handle,
+            status: p.status || "ACTIVE",
+            availableForSale: Boolean(availVar?.availableForSale) && (p.status || "ACTIVE") === "ACTIVE",
+            imageUrl: p.featuredImage?.url || null,
+            price: availVar?.price || "0",
+            variantId: availVar?.id ? availVar.id.replace("gid://shopify/ProductVariant/", "") : "",
+            variantCount: p.variants?.nodes?.length || 1,
+          };
+        });
         cachedShop = shop;
         cachedCollections = collections;
         cachedProducts = products;
@@ -805,6 +868,7 @@ export const loader = async ({ request }) => {
             targetProducts: targetProducts,
             status: effectiveStatus,
             mode: discountMode,
+            checkoutExtensionId: node.checkoutExtMeta?.value || (node.id ? String(node.id).split("/").pop().slice(-5) : ""),
             redeemed: Math.max(disc.asyncUsageCount || 0, realCodeCount),
             createdAtRaw: disc.createdAt || disc.startsAt || null,
             startsAtRaw: disc.startsAt || null,
@@ -897,6 +961,7 @@ export const loader = async ({ request }) => {
             targetProducts: targetProducts,
             status: effectiveStatus,
             mode: discountMode,
+            checkoutExtensionId: node.checkoutExtMeta?.value || (node.id ? String(node.id).split("/").pop().slice(-5) : ""),
             redeemed: Math.max(disc.asyncUsageCount || 0, realAutoCount),
             createdAtRaw: disc.createdAt || disc.startsAt || null,
             startsAtRaw: disc.startsAt || null,
@@ -922,7 +987,7 @@ export const loader = async ({ request }) => {
     console.error("Failed to load products or discounts:", err);
   }
 
-  return { products, collections, discounts, shop, displayConfig, ordersScopeMissing };
+  return { products, collections, discounts, shop, displayConfig, ordersScopeMissing, checkoutProfiles };
 };
 
 export const action = async ({ request }) => {
@@ -1158,6 +1223,7 @@ export const action = async ({ request }) => {
     }
 
     // 3. GENERATE BULK CODES (MATCHING KITE MODAL)
+    // 3. GENERATE BULK CODES (SAVES REAL REDEEM CODES TO SHOPIFY VIA discountRedeemCodeBulkAdd)
     if (actionType === "GENERATE_BULK_CODES") {
       const count = Math.min(parseInt(formData.get("count")?.toString() || "10", 10), 1000);
       const prefix = formData.get("prefix")?.toString().trim().toUpperCase() || "";
@@ -1182,6 +1248,7 @@ export const action = async ({ request }) => {
         count: generatedCodes.length,
         codes: generatedCodes,
       };
+      return await bulkAddShopifyRedeemCodes(admin, formData);
     }
 
     // 3.5. SAVE DISPLAY SETTINGS (OFFER DISPLAY TAB SYNC TO SHOP & PRODUCT METAFIELDS)
@@ -1465,6 +1532,7 @@ export const action = async ({ request }) => {
       const bxgyGetPercent = parseFloat(formData.get("bxgyGetPercent")?.toString() || "100");
       const bxgyGetAmountVal = parseFloat(formData.get("bxgyGetAmount")?.toString() || "0");
       const bxgyUsesPerOrderLimit = formData.get("bxgyUsesPerOrderLimit")?.toString()?.trim() || "";
+      const rawCheckoutExtId = formData.get("checkoutExtensionId")?.toString()?.trim() || "";
       const scheduleModeVal = formData.get("scheduleMode")?.toString() || "continuous";
       const scheduleStartVal = formData.get("scheduleStartAt")?.toString()?.trim() || "";
       const scheduleEndVal = formData.get("scheduleEndAt")?.toString()?.trim() || "";
@@ -1513,7 +1581,8 @@ export const action = async ({ request }) => {
       // Shopify BXGY does not support items: { all: true }; resolve all store product GIDs when scope === "all"
       if (bxgyBuyScope === "all" || (bxgyBuyScope !== "collections" && bxgyBuyGids.length === 0) || bxgyBuyGids.length === 0) {
         try {
-          const allPRes = await admin.graphql(`#graphql query GetAllProdGidsForBxgy { products(first: 250) { nodes { id } } }`);
+          const allPRes = await admin.graphql(`#graphql
+            query GetAllProdGidsForBxgy { products(first: 250) { nodes { id } } }`);
           const allPJson = await allPRes.json();
           const fetchedGids = (allPJson.data?.products?.nodes || []).map((n) => n.id);
           if (fetchedGids.length > 0) bxgyBuyGids = fetchedGids;
@@ -1545,7 +1614,8 @@ export const action = async ({ request }) => {
           let basePrice = 0;
           try {
             const pRes = await admin.graphql(
-              `#graphql query GetTargetProdPrice($id: ID!) { node(id: $id) { ... on Product { variants(first: 1) { nodes { price } } } } }`,
+              `#graphql
+              query GetTargetProdPrice($id: ID!) { node(id: $id) { ... on Product { variants(first: 1) { nodes { price } } } } }`,
               { variables: { id: bxgyGetGids[0] } }
             );
             const pJson = await pRes.json();
@@ -1648,7 +1718,7 @@ export const action = async ({ request }) => {
                 ...(getToAdd.length || getToRemove.length ? { items: { products: { productsToAdd: getToAdd, productsToRemove: getToRemove } } } : {}),
               },
               combinesWith,
-              usesPerOrderLimit: bxgyUsesPerOrderLimit && parseInt(bxgyUsesPerOrderLimit, 10) > 0 ? String(parseInt(bxgyUsesPerOrderLimit, 10)) : null,
+              usesPerOrderLimit: bxgyUsesPerOrderLimit && parseInt(bxgyUsesPerOrderLimit, 10) > 0 ? parseInt(bxgyUsesPerOrderLimit, 10) : null,
             };
             const uRes = await admin.graphql(
               `#graphql
@@ -1718,7 +1788,7 @@ export const action = async ({ request }) => {
               combinesWith,
               ...(usageLimitVal && parseInt(usageLimitVal, 10) > 0 ? { usageLimit: parseInt(usageLimitVal, 10) } : {}),
               ...(bxgyUsesPerOrderLimit && parseInt(bxgyUsesPerOrderLimit, 10) > 0
-                ? { usesPerOrderLimit: String(parseInt(bxgyUsesPerOrderLimit, 10)) }
+                ? { usesPerOrderLimit: parseInt(bxgyUsesPerOrderLimit, 10) }
                 : {}),
             };
             const cRes = await admin.graphql(
@@ -1738,6 +1808,11 @@ export const action = async ({ request }) => {
           }
         }
 
+        const resolvedCheckoutExtId =
+          promoTemplate === "free_gift_checkout"
+            ? rawCheckoutExtId || (savedNodeId ? String(savedNodeId).split("/").pop().slice(-5) : "")
+            : "";
+
         if (savedNodeId) {
           await admin.graphql(
             `#graphql
@@ -1754,13 +1829,21 @@ export const action = async ({ request }) => {
                   { ownerId: savedNodeId, namespace: "custom", key: "channel", type: "single_line_text_field", value: channel || "all" },
                   { ownerId: savedNodeId, namespace: "custom", key: "gift_add_method", type: "single_line_text_field", value: autoAddFreeGift ? "auto" : "select" },
                   { ownerId: savedNodeId, namespace: "custom", key: "bxgy_value_config", type: "single_line_text_field", value: JSON.stringify({ type: bxgyGetDiscountTypeVal, amount: isNaN(bxgyGetAmountVal) ? 0 : bxgyGetAmountVal }) },
+                  { ownerId: savedNodeId, namespace: "custom", key: "promo_template", type: "single_line_text_field", value: promoTemplate || "" },
+                  ...(resolvedCheckoutExtId
+                    ? [{ ownerId: savedNodeId, namespace: "custom", key: "checkout_extension_id", type: "single_line_text_field", value: resolvedCheckoutExtId }]
+                    : []),
                 ],
               },
             }
           ).catch((mErr) => console.error("BXGY metafields warning:", mErr.message));
         }
 
-        syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+        if (promoTemplate === "free_gift_checkout") {
+          await syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+        } else {
+          syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+        }
 
         if (isEditValid) {
           return {
@@ -1769,6 +1852,7 @@ export const action = async ({ request }) => {
             updatedTitle: title || code || "Promotion",
             updatedCode: code || "",
             updatedId: savedNodeId,
+            checkoutExtensionId: resolvedCheckoutExtId,
             isAutomatic: discountMethod === "automatic",
             promoTemplate,
             channel,
@@ -1782,6 +1866,7 @@ export const action = async ({ request }) => {
           createdTitle: title || code || "Promotion",
           createdCode: code || "",
           createdId: savedNodeId,
+          checkoutExtensionId: resolvedCheckoutExtId,
           isAutomatic: discountMethod === "automatic",
           promoTemplate,
           channel,
@@ -2557,6 +2642,7 @@ export default function Index() {
       imageUrl: match?.imageUrl || null,
       price: match?.price || null,
       variantId: match?.variantId || "",
+      availableForSale: match?.availableForSale ?? true,
     };
   };
 
@@ -2783,6 +2869,7 @@ export default function Index() {
   const [statusFilter, setStatusFilter] = useState("all");
   const [typeFilter, setTypeFilter] = useState("all");
   const [methodFilter, setMethodFilter] = useState("all");
+  const [sortBy, setSortBy] = useState("last_edited");
   const [sortOrder, setSortOrder] = useState("desc");
   const [pageSize, setPageSize] = useState(10);
   const [currentPage, setCurrentPage] = useState(1);
@@ -2828,6 +2915,7 @@ export default function Index() {
   const [bxgyMultipleTiers, setBxgyMultipleTiers] = useState(false);
   const [bxgyGiftTiers, setBxgyGiftTiers] = useState([]);
   const [bxgySameProductOnly, setBxgySameProductOnly] = useState(true);
+  const [checkoutExtensionId, setCheckoutExtensionId] = useState("77906");
   const [isStackSectionOpen, setIsStackSectionOpen] = useState(false);
   const [stackSameLineItem, setStackSameLineItem] = useState(false);
   const [scheduleMode, setScheduleMode] = useState("continuous");
@@ -3414,11 +3502,11 @@ export default function Index() {
 
   // Notifications
   useEffect(() => {
-    if (fetcher.data?.actionType === "GENERATE_BULK_CODES") {
+    if (fetcher.data?.actionType === "GENERATE_BULK_CODES" && fetcher.data?.success) {
       shopify.toast.show(
         lang === "en"
-          ? `🎉 Successfully generated ${fetcher.data.count} unique discount codes!`
-          : `🎉 Berhasil generate ${fetcher.data.count} kode diskon unik!`
+          ? `🎉 Successfully saved ${fetcher.data.count} unique discount codes to Shopify!`
+          : `🎉 Berhasil menyimpan ${fetcher.data.count} kode diskon unik ke Shopify!`
       );
       setGeneratedCodesResult(fetcher.data.codes);
     } else if (fetcher.data?.createdTitle) {
@@ -3434,6 +3522,9 @@ export default function Index() {
       if (fetcher.data.createdId) {
         setEditingDiscountId(fetcher.data.createdId);
         setLastUpdatedDiscountId(fetcher.data.createdId);
+      }
+      if (fetcher.data.checkoutExtensionId) {
+        setCheckoutExtensionId(fetcher.data.checkoutExtensionId);
       }
       takeSnapshot();
       setPendingStatusModeChange(null);
@@ -3455,6 +3546,9 @@ export default function Index() {
         setEditingDiscountId(fetcher.data.createdId);
         setLastUpdatedDiscountId(fetcher.data.createdId);
       }
+      if (fetcher.data.checkoutExtensionId) {
+        setCheckoutExtensionId(fetcher.data.checkoutExtensionId);
+      }
       takeSnapshot();
       setPendingStatusModeChange(null);
       setIsSaveBarOpen(false);
@@ -3473,6 +3567,9 @@ export default function Index() {
       setIsEditMode(true);
       if (editingDiscountId) {
         setLastUpdatedDiscountId(editingDiscountId);
+      }
+      if (fetcher.data.checkoutExtensionId) {
+        setCheckoutExtensionId(fetcher.data.checkoutExtensionId);
       }
       takeSnapshot();
       setPendingStatusModeChange(null);
@@ -3721,6 +3818,7 @@ export default function Index() {
       tBxgyAutoAdd = true;
       setCampaignUrlEnabled(false);
       setCampaignUrlSlug("5WZOYL4J");
+      setCheckoutExtensionId(String(Math.floor(10000 + Math.random() * 90000)));
       setOrderWidgetTitle(lang === "en" ? "Free gift on checkout" : "Gratis Hadiah di Checkout");
     } else if (templateKey === "custom_builder") {
       setSelectedTemplateName(lang === "en" ? "Custom Discount Builder" : "Pembuat Diskon Kustom");
@@ -4114,6 +4212,7 @@ export default function Index() {
           : "[]",
         bxgyBuyCollectionGids: isBxgyTemplate(selectedTemplateKey) ? JSON.stringify(bxgyBuyCollectionIds) : "[]",
         bxgyUsesPerOrderLimit: isBxgyTemplate(selectedTemplateKey) ? bxgyUsesPerOrderLimit : "",
+        checkoutExtensionId: selectedTemplateKey === "free_gift_checkout" ? checkoutExtensionId : "",
         scheduleMode,
         scheduleStartAt: scheduleMode === "scheduled" ? scheduleStartAt : "",
         scheduleEndAt: scheduleMode === "scheduled" && scheduleHasEnd ? scheduleEndAt : "",
@@ -4205,6 +4304,7 @@ export default function Index() {
     setBxgyGetProductIds(editBd.getProductIds || []);
     setBxgyUsesPerOrderLimit(editBd.usesPerOrderLimit || "1");
     setBxgyAutoAddGift(editBd.autoAddGift !== false);
+    setCheckoutExtensionId(item.checkoutExtensionId || String(item.id || "").split("/").pop().slice(-5) || "77906");
 
     setSelectedTemplateKey(templateKey);
     setSelectedTemplateName(getSelectedTemplateDisplayName(templateKey, lang));
@@ -4736,41 +4836,7 @@ export default function Index() {
 
         return matchSearch && matchChannel && matchStatus && matchType && matchMethod;
       })
-      .sort((a, b) => {
-        const parseDate = (item) => {
-          if (item.createdAtRaw) return new Date(item.createdAtRaw).getTime();
-          if (item.startsAtRaw) return new Date(item.startsAtRaw).getTime();
-          if (item.createdAt && item.createdAt !== "-") {
-            const parts = item.createdAt.split("/");
-            if (parts.length === 3) {
-              return new Date(`${parts[2]}-${parts[1]}-${parts[0]}`).getTime();
-            }
-          }
-          if (item.startsAt && item.startsAt !== "-") {
-            const parts = item.startsAt.split("/");
-            if (parts.length === 3) {
-              return new Date(`${parts[2]}-${parts[1]}-${parts[0]}`).getTime();
-            }
-          }
-          return 0;
-        };
-
-        const timeA = parseDate(a);
-        const timeB = parseDate(b);
-
-        const idA = parseInt((a.id || "").split("/").pop() || "0", 10);
-        const idB = parseInt((b.id || "").split("/").pop() || "0", 10);
-
-        if (sortOrder === "asc") {
-          // Oldest first
-          if (timeA !== timeB) return timeA - timeB;
-          return idA - idB;
-        } else {
-          // Default: Newest first (Diskon terbaru)
-          if (timeB !== timeA) return timeB - timeA;
-          return idB - idA;
-        }
-      });
+      .sort((a, b) => compareDiscounts(a, b, sortBy, sortOrder));
   }, [
     baseDiscountsList,
     searchQuery,
@@ -4778,15 +4844,16 @@ export default function Index() {
     statusFilter,
     typeFilter,
     methodFilter,
+    sortBy,
     sortOrder,
   ]);
 
   const totalPages = Math.max(1, Math.ceil(filteredDiscounts.length / pageSize));
 
-  // Reset to page 1 whenever any filter or search changes
+  // Reset to page 1 whenever any filter, sort, or search changes
   useEffect(() => {
     setCurrentPage(1);
-  }, [searchQuery, selectedChannelFilter, statusFilter, typeFilter, methodFilter]);
+  }, [searchQuery, selectedChannelFilter, statusFilter, typeFilter, methodFilter, sortBy, sortOrder]);
 
   // Ensure currentPage doesn't exceed totalPages
   useEffect(() => {
@@ -5604,28 +5671,53 @@ export default function Index() {
                 </div>
               </div>
 
-              {/* Search */}
-              <div style={{ marginBottom: "16px" }}>
-                <input
-                  type="text"
-                  placeholder={t.searchPlaceholder}
-                  value={searchQuery}
-                  onChange={(e) => setSearchQuery(e.target.value)}
-                  style={{
-                    width: "100%",
-                    height: "36px",
-                    padding: "6px 12px",
-                    borderRadius: "6px",
-                    border: `1px solid ${theme.border}`,
-                    fontSize: "13px",
-                    background: theme.inputBg,
-                    color: theme.textPrimary,
-                    boxSizing: "border-box",
-                    outline: "none",
-                    transition: "all 0.2s ease",
-                  }}
-                  onFocus={(e) => (e.target.style.borderColor = isDarkMode ? "#38BDF8" : "#008060")}
-                  onBlur={(e) => (e.target.style.borderColor = theme.border)}
+              {/* Search + Sort by */}
+              <div style={{ display: "flex", alignItems: "center", gap: "8px", marginBottom: "16px" }}>
+                <div style={{ position: "relative", flex: 1 }}>
+                  <svg
+                    width="15"
+                    height="15"
+                    viewBox="0 0 24 24"
+                    fill="none"
+                    stroke={theme.textSecondary}
+                    strokeWidth="2"
+                    strokeLinecap="round"
+                    strokeLinejoin="round"
+                    style={{ position: "absolute", left: "11px", top: "50%", transform: "translateY(-50%)", pointerEvents: "none" }}
+                  >
+                    <circle cx="11" cy="11" r="8" />
+                    <path d="m21 21-4.35-4.35" />
+                  </svg>
+                  <input
+                    type="text"
+                    placeholder={t.searchPlaceholder}
+                    value={searchQuery}
+                    onChange={(e) => setSearchQuery(e.target.value)}
+                    style={{
+                      width: "100%",
+                      height: "36px",
+                      padding: "6px 12px 6px 34px",
+                      borderRadius: "8px",
+                      border: `1px solid ${theme.border}`,
+                      fontSize: "13px",
+                      background: theme.inputBg,
+                      color: theme.textPrimary,
+                      boxSizing: "border-box",
+                      outline: "none",
+                      transition: "all 0.2s ease",
+                    }}
+                    onFocus={(e) => (e.target.style.borderColor = isDarkMode ? "#38BDF8" : "#008060")}
+                    onBlur={(e) => (e.target.style.borderColor = theme.border)}
+                  />
+                </div>
+                <PromoSortMenu
+                  sortBy={sortBy}
+                  setSortBy={setSortBy}
+                  sortOrder={sortOrder}
+                  setSortOrder={setSortOrder}
+                  lang={lang}
+                  isDarkMode={isDarkMode}
+                  theme={theme}
                 />
               </div>
 
@@ -5649,15 +5741,24 @@ export default function Index() {
                       <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colAppliesTo}</th>
                       <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colStatus}</th>
                       <th
-                        onClick={() => setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"))}
+                        onClick={() => {
+                          if (sortBy !== "last_edited") {
+                            setSortBy("last_edited");
+                            setSortOrder("desc");
+                          } else {
+                            setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"));
+                          }
+                        }}
                         style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap", cursor: "pointer", userSelect: "none" }}
                         title={lang === "en" ? "Sort by date (newest/oldest)" : "Urutkan berdasarkan tanggal (terbaru/terlama)"}
                       >
                         <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
                           {t.colCreated}
-                          <span style={{ fontSize: "10px", color: sortOrder === "desc" ? "#008060" : theme.textSecondary }}>
-                            {sortOrder === "desc" ? "▼" : "▲"}
-                          </span>
+                          {sortBy === "last_edited" && (
+                            <span style={{ fontSize: "10px", color: sortOrder === "desc" ? "#008060" : theme.textSecondary }}>
+                              {sortOrder === "desc" ? "▼" : "▲"}
+                            </span>
+                          )}
                         </span>
                       </th>
                       <th style={{ padding: "11px 12px", textAlign: "right", whiteSpace: "nowrap" }}>{t.colActions}</th>
@@ -6965,67 +7066,22 @@ export default function Index() {
             <div style={{ display: "flex", gap: "24px", alignItems: "flex-start" }}>
               {/* Left Sidebar Navigation */}
               {selectedTemplateKey !== "free_gift_checkout" && (
-              <div
-                style={{
-                  width: "220px",
-                  background: isDarkMode ? theme.cardBg : "#ffffff",
-                  border: `1px solid ${theme.border}`,
-                  borderRadius: "12px",
-                  padding: "12px",
-                  position: "sticky",
-                  top: "20px",
-                  flexShrink: 0,
-                  boxShadow: "0 1px 2px rgba(0,0,0,0.02)",
-                }}
-              >
-                <button
-                  type="button"
-                  onClick={() => setFormSubTab("setup")}
+                <div
                   style={{
-                    width: "100%",
-                    display: "flex",
-                    alignItems: "center",
-                    gap: "10px",
-                    padding: "10px 14px",
-                    border: "none",
-                    borderRadius: "8px",
-                    background: formSubTab === "setup" ? (isDarkMode ? theme.segmentedActive : "#f1f5f9") : "transparent",
-                    color: formSubTab === "setup" ? theme.textPrimary : theme.textSecondary,
-                    fontSize: "13px",
-                    fontWeight: formSubTab === "setup" ? 700 : 500,
-                    cursor: "pointer",
-                    textAlign: "left",
-                    transition: "all 0.15s ease",
+                    width: "220px",
+                    background: isDarkMode ? theme.cardBg : "#ffffff",
+                    border: `1px solid ${theme.border}`,
+                    borderRadius: "12px",
+                    padding: "12px",
+                    position: "sticky",
+                    top: "20px",
+                    flexShrink: 0,
+                    boxShadow: "0 1px 2px rgba(0,0,0,0.02)",
                   }}
                 >
-                  <span>⚙️</span> {t.offerSetup}
-                </button>
-
-                {/* Offer Display Button (Locked if creating a new promotion until saved) */}
-                <div style={{ position: "relative", width: "100%", marginTop: "4px" }}>
                   <button
                     type="button"
-                    onClick={() => {
-                      if (!editingDiscountId && !isOfferSaved) {
-                        setShowDisplayLockedTooltip(true);
-                        shopify.toast.show(
-                          lang === "en"
-                            ? "🔒 Please save the promotion first before opening Offer Display!"
-                            : "🔒 Promosi harus disimpan terlebih dahulu sebelum membuka Offer Display!",
-                          { isError: true }
-                        );
-                        return;
-                      }
-                      handleOpenOfferDisplayModal();
-                    }}
-                    onMouseEnter={() => {
-                      if (!editingDiscountId && !isOfferSaved) {
-                        setShowDisplayLockedTooltip(true);
-                      }
-                    }}
-                    onMouseLeave={() => {
-                      setShowDisplayLockedTooltip(false);
-                    }}
+                    onClick={() => setFormSubTab("setup")}
                     style={{
                       width: "100%",
                       display: "flex",
@@ -7034,72 +7090,117 @@ export default function Index() {
                       padding: "10px 14px",
                       border: "none",
                       borderRadius: "8px",
-                      background: "transparent",
-                      color: (!editingDiscountId && !isOfferSaved)
-                        ? (isDarkMode ? "#64748b" : "#94a3b8")
-                        : theme.textSecondary,
+                      background: formSubTab === "setup" ? (isDarkMode ? theme.segmentedActive : "#f1f5f9") : "transparent",
+                      color: formSubTab === "setup" ? theme.textPrimary : theme.textSecondary,
                       fontSize: "13px",
-                      fontWeight: 600,
-                      cursor: (!editingDiscountId && !isOfferSaved) ? "not-allowed" : "pointer",
+                      fontWeight: formSubTab === "setup" ? 700 : 500,
+                      cursor: "pointer",
                       textAlign: "left",
                       transition: "all 0.15s ease",
-                      opacity: (!editingDiscountId && !isOfferSaved) ? 0.65 : 1,
                     }}
                   >
-                    <span>{(!editingDiscountId && !isOfferSaved) ? "🔒" : "🏪"}</span>
-                    <span style={{ flex: 1 }}>{t.offerDisplay}</span>
-                    {(!editingDiscountId && !isOfferSaved) ? (
-                      <span
-                        style={{
-                          fontSize: "10px",
-                          fontWeight: 700,
-                          padding: "2px 6px",
-                          borderRadius: "4px",
-                          background: isDarkMode ? "rgba(148, 163, 184, 0.2)" : "#f1f5f9",
-                          color: isDarkMode ? "#94a3b8" : "#64748b",
-                          textTransform: "uppercase",
-                          letterSpacing: "0.03em",
-                        }}
-                      >
-                        {lang === "en" ? "Locked" : "Terkunci"}
-                      </span>
-                    ) : (
-                      <span style={{ fontSize: "11px", color: "#005bd3", fontWeight: 700 }}>↗</span>
-                    )}
+                    <span>⚙️</span> {t.offerSetup}
                   </button>
 
-                  {/* Tooltip explaining why it is locked */}
-                  {!editingDiscountId && !isOfferSaved && showDisplayLockedTooltip && (
-                    <div
+                  {/* Offer Display Button (Locked if creating a new promotion until saved) */}
+                  <div style={{ position: "relative", width: "100%", marginTop: "4px" }}>
+                    <button
+                      type="button"
+                      onClick={() => {
+                        if (!editingDiscountId && !isOfferSaved) {
+                          setShowDisplayLockedTooltip(true);
+                          shopify.toast.show(
+                            lang === "en"
+                              ? "🔒 Please save the promotion first before opening Offer Display!"
+                              : "🔒 Promosi harus disimpan terlebih dahulu sebelum membuka Offer Display!",
+                            { isError: true }
+                          );
+                          return;
+                        }
+                        handleOpenOfferDisplayModal();
+                      }}
+                      onMouseEnter={() => {
+                        if (!editingDiscountId && !isOfferSaved) {
+                          setShowDisplayLockedTooltip(true);
+                        }
+                      }}
+                      onMouseLeave={() => {
+                        setShowDisplayLockedTooltip(false);
+                      }}
                       style={{
-                        position: "absolute",
-                        top: "100%",
-                        left: "0",
-                        right: "0",
-                        marginTop: "6px",
-                        background: "#0f172a",
-                        color: "#ffffff",
-                        padding: "8px 12px",
+                        width: "100%",
+                        display: "flex",
+                        alignItems: "center",
+                        gap: "10px",
+                        padding: "10px 14px",
+                        border: "none",
                         borderRadius: "8px",
-                        fontSize: "11px",
-                        lineHeight: "1.4",
-                        boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
-                        zIndex: 1000,
-                        animation: "fadeIn 0.15s ease-out",
+                        background: "transparent",
+                        color: (!editingDiscountId && !isOfferSaved)
+                          ? (isDarkMode ? "#64748b" : "#94a3b8")
+                          : theme.textSecondary,
+                        fontSize: "13px",
+                        fontWeight: 600,
+                        cursor: (!editingDiscountId && !isOfferSaved) ? "not-allowed" : "pointer",
+                        textAlign: "left",
+                        transition: "all 0.15s ease",
+                        opacity: (!editingDiscountId && !isOfferSaved) ? 0.65 : 1,
                       }}
                     >
-                      <div style={{ fontWeight: 700, marginBottom: "2px", display: "flex", alignItems: "center", gap: "4px" }}>
-                        <span>🔒</span> {lang === "en" ? "Display Locked" : "Tampilan Terkunci"}
+                      <span>{(!editingDiscountId && !isOfferSaved) ? "🔒" : "🏪"}</span>
+                      <span style={{ flex: 1 }}>{t.offerDisplay}</span>
+                      {(!editingDiscountId && !isOfferSaved) ? (
+                        <span
+                          style={{
+                            fontSize: "10px",
+                            fontWeight: 700,
+                            padding: "2px 6px",
+                            borderRadius: "4px",
+                            background: isDarkMode ? "rgba(148, 163, 184, 0.2)" : "#f1f5f9",
+                            color: isDarkMode ? "#94a3b8" : "#64748b",
+                            textTransform: "uppercase",
+                            letterSpacing: "0.03em",
+                          }}
+                        >
+                          {lang === "en" ? "Locked" : "Terkunci"}
+                        </span>
+                      ) : (
+                        <span style={{ fontSize: "11px", color: "#005bd3", fontWeight: 700 }}>↗</span>
+                      )}
+                    </button>
+
+                    {/* Tooltip explaining why it is locked */}
+                    {!editingDiscountId && !isOfferSaved && showDisplayLockedTooltip && (
+                      <div
+                        style={{
+                          position: "absolute",
+                          top: "100%",
+                          left: "0",
+                          right: "0",
+                          marginTop: "6px",
+                          background: "#0f172a",
+                          color: "#ffffff",
+                          padding: "8px 12px",
+                          borderRadius: "8px",
+                          fontSize: "11px",
+                          lineHeight: "1.4",
+                          boxShadow: "0 4px 12px rgba(0,0,0,0.25)",
+                          zIndex: 1000,
+                          animation: "fadeIn 0.15s ease-out",
+                        }}
+                      >
+                        <div style={{ fontWeight: 700, marginBottom: "2px", display: "flex", alignItems: "center", gap: "4px" }}>
+                          <span>🔒</span> {lang === "en" ? "Display Locked" : "Tampilan Terkunci"}
+                        </div>
+                        <div>
+                          {lang === "en"
+                            ? "Save this promotion first to customize how it appears on your storefront."
+                            : "Simpan promosi terlebih dahulu untuk membuka pengaturan tampilan toko."}
+                        </div>
                       </div>
-                      <div>
-                        {lang === "en"
-                          ? "Save this promotion first to customize how it appears on your storefront."
-                          : "Simpan promosi terlebih dahulu untuk membuka pengaturan tampilan toko."}
-                      </div>
-                    </div>
-                  )}
+                    )}
+                  </div>
                 </div>
-              </div>
               )}
 
               {/* Right Form Cards Area */}
@@ -7160,66 +7261,46 @@ export default function Index() {
 
                     {/* Helper text below Offer name matching User Screenshot 1 */}
                     {selectedTemplateKey !== "free_gift_checkout" && (
-                    <div style={{ marginTop: "8px", fontSize: "12px", color: "#6b7280" }}>
-                      {discountMethod === "code" ? (
-                        <span>
-                          {lang === "en" ? `This discount requires a code (${code || "AT20"}). ` : `Diskon ini memerlukan kode voucher (${code || "AT20"}). `}
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setDiscountMethod("automatic");
-                              setCode("");
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
+                      <div style={{ marginTop: "8px", fontSize: "12px", color: "#6b7280" }}>
+                        {discountMethod === "code" ? (
+                          <span>
+                            {lang === "en" ? `This discount requires a code (${code || "AT20"}). ` : `Diskon ini memerlukan kode voucher (${code || "AT20"}). `}
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
                                 setDiscountMethod("automatic");
                                 setCode("");
-                              }
-                            }}
-                            style={{
-                              color: "#2563eb",
-                              fontSize: "12px",
-                              fontWeight: 500,
-                              cursor: "pointer",
-                              textDecoration: "underline",
-                              display: "inline",
-                            }}
-                          >
-                            {lang === "en" ? "Change to automatic discount →" : "Ubah ke diskon otomatis →"}
-                          </span>
-                        </span>
-                      ) : (
-                        <span>
-                          {lang === "en" ? "This discount applies automatically." : "Diskon ini berlaku otomatis."}{" "}
-                          <span
-                            role="button"
-                            tabIndex={0}
-                            onClick={(e) => {
-                              e.preventDefault();
-                              e.stopPropagation();
-                              setDiscountMethod("code");
-                              if (!code) {
-                                handleGenerateRandomCode();
-                              }
-                              setIsAdvancedSettingsOpen(true);
-                              setTimeout(() => {
-                                try {
-                                  const el = document.getElementById("manual-code-section");
-                                  if (el && typeof el.scrollIntoView === "function") {
-                                    el.scrollIntoView({ behavior: "smooth", block: "nearest" });
-                                  }
-                                } catch (scrollErr) {
-                                  console.warn("scrollIntoView error:", scrollErr);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setDiscountMethod("automatic");
+                                  setCode("");
                                 }
-                              }, 100);
-                            }}
-                            onKeyDown={(e) => {
-                              if (e.key === "Enter" || e.key === " ") {
+                              }}
+                              style={{
+                                color: "#2563eb",
+                                fontSize: "12px",
+                                fontWeight: 500,
+                                cursor: "pointer",
+                                textDecoration: "underline",
+                                display: "inline",
+                              }}
+                            >
+                              {lang === "en" ? "Change to automatic discount →" : "Ubah ke diskon otomatis →"}
+                            </span>
+                          </span>
+                        ) : (
+                          <span>
+                            {lang === "en" ? "This discount applies automatically." : "Diskon ini berlaku otomatis."}{" "}
+                            <span
+                              role="button"
+                              tabIndex={0}
+                              onClick={(e) => {
                                 e.preventDefault();
                                 e.stopPropagation();
                                 setDiscountMethod("code");
@@ -7227,22 +7308,42 @@ export default function Index() {
                                   handleGenerateRandomCode();
                                 }
                                 setIsAdvancedSettingsOpen(true);
-                              }
-                            }}
-                            style={{
-                              color: "#2563eb",
-                              fontSize: "12px",
-                              fontWeight: 500,
-                              cursor: "pointer",
-                              textDecoration: "underline",
-                              display: "inline",
-                            }}
-                          >
-                            {lang === "en" ? "Change to discount code →" : "Ubah ke kode diskon →"}
+                                setTimeout(() => {
+                                  try {
+                                    const el = document.getElementById("manual-code-section");
+                                    if (el && typeof el.scrollIntoView === "function") {
+                                      el.scrollIntoView({ behavior: "smooth", block: "nearest" });
+                                    }
+                                  } catch (scrollErr) {
+                                    console.warn("scrollIntoView error:", scrollErr);
+                                  }
+                                }, 100);
+                              }}
+                              onKeyDown={(e) => {
+                                if (e.key === "Enter" || e.key === " ") {
+                                  e.preventDefault();
+                                  e.stopPropagation();
+                                  setDiscountMethod("code");
+                                  if (!code) {
+                                    handleGenerateRandomCode();
+                                  }
+                                  setIsAdvancedSettingsOpen(true);
+                                }
+                              }}
+                              style={{
+                                color: "#2563eb",
+                                fontSize: "12px",
+                                fontWeight: 500,
+                                cursor: "pointer",
+                                textDecoration: "underline",
+                                display: "inline",
+                              }}
+                            >
+                              {lang === "en" ? "Change to discount code →" : "Ubah ke kode diskon →"}
+                            </span>
                           </span>
-                        </span>
-                      )}
-                    </div>
+                        )}
+                      </div>
                     )}
 
                     {/* Collapsible Internal Name */}
@@ -9521,726 +9622,730 @@ export default function Index() {
 
                   {selectedTemplateKey !== "free_gift_checkout" && (
                     <>
-                  {/* CARD 5: SALES CHANNEL TARGETING (OUR AMERICAN TOURISTER ENGINE SUPERPOWER) */}
-                  <div
-                    style={{
-                      background: "#ffffff",
-                      border: "1px solid #e2e8f0",
-                      borderRadius: "14px",
-                      padding: "20px 24px",
-                      marginBottom: "20px",
-                      boxShadow: "0 1px 2px rgba(0,0,0,0.02)",
-                    }}
-                  >
-                    <div style={{ fontSize: "14px", fontWeight: 700, color: "#0f172a", marginBottom: "4px", display: "flex", alignItems: "center", gap: "8px" }}>
-                      <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#009fe3" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                        <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
-                        <path d="m9 12 2 2 4-4" />
-                      </svg>
-                      <span>{lang === "en" ? "Sales Channel Targeting & Protection" : "Target & Proteksi Saluran Penjualan"}</span>
-                    </div>
-                    <p style={{ margin: "0 0 14px 0", fontSize: "12px", color: "#64748b" }}>
-                      {lang === "en"
-                        ? "Shopify Function rules will lock this discount to only be redeemed on your designated sales channels:"
-                        : "Aturan Shopify Function akan mengunci kupon ini agar hanya bisa digunakan pada platform penjualan yang Anda tentukan:"}
-                    </p>
-
-                    <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px", marginBottom: "14px" }}>
-                      {/* Option 1: Mobile App */}
-                      <div
-                        onClick={() => setChannel("mobile")}
-                        style={{
-                          border: channel === "mobile" ? "2px solid #009fe3" : "1px solid #e2e8f0",
-                          background: channel === "mobile" ? "#f0f9ff" : "#ffffff",
-                          borderRadius: "10px",
-                          padding: "14px",
-                          cursor: "pointer",
-                          transition: "all 0.15s ease",
-                        }}
-                      >
-                        <div style={{ color: channel === "mobile" ? "#0284c7" : "#64748b", marginBottom: "8px" }}>
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <rect x="5" y="2" width="14" height="20" rx="3" ry="3" />
-                            <path d="M10 18h4" />
-                          </svg>
-                        </div>
-                        <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
-                          {lang === "en" ? "Mobile App Exclusive" : "Khusus Mobile App"}
-                        </div>
-                        <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px" }}>
-                          {lang === "en" ? "Only shoppers on iOS / Android mobile apps." : "Hanya pembeli dari aplikasi Play Store / App Store."}
-                        </div>
-                      </div>
-
-                      {/* Option 2: Web Only */}
-                      <div
-                        onClick={() => setChannel("web")}
-                        style={{
-                          border: channel === "web" ? "2px solid #009fe3" : "1px solid #e2e8f0",
-                          background: channel === "web" ? "#f0f9ff" : "#ffffff",
-                          borderRadius: "10px",
-                          padding: "14px",
-                          cursor: "pointer",
-                          transition: "all 0.15s ease",
-                        }}
-                      >
-                        <div style={{ color: channel === "web" ? "#0284c7" : "#64748b", marginBottom: "8px" }}>
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <circle cx="12" cy="12" r="10" />
-                            <line x1="2" y1="12" x2="22" y2="12" />
-                            <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
-                          </svg>
-                        </div>
-                        <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
-                          {lang === "en" ? "Website Only" : "Khusus Website"}
-                        </div>
-                        <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px" }}>
-                          {lang === "en" ? "Only shoppers on americantourister.com browser." : "Hanya pembeli browser americantourister.com."}
-                        </div>
-                      </div>
-
-                      {/* Option 3: All Channels */}
-                      <div
-                        onClick={() => setChannel("all")}
-                        style={{
-                          border: channel === "all" ? "2px solid #009fe3" : "1px solid #e2e8f0",
-                          background: channel === "all" ? "#f0f9ff" : "#ffffff",
-                          borderRadius: "10px",
-                          padding: "14px",
-                          cursor: "pointer",
-                          transition: "all 0.15s ease",
-                        }}
-                      >
-                        <div style={{ color: channel === "all" ? "#0284c7" : "#64748b", marginBottom: "8px" }}>
-                          <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
-                            <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
-                            <line x1="8" y1="21" x2="16" y2="21" />
-                            <line x1="12" y1="17" x2="12" y2="21" />
-                          </svg>
-                        </div>
-                        <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
-                          {lang === "en" ? "All Channels" : "Semua Saluran"}
-                        </div>
-                        <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px" }}>
-                          {lang === "en" ? "Valid on both Website and Mobile Apps." : "Berlaku di Website maupun Aplikasi Mobile."}
-                        </div>
-                      </div>
-                    </div>
-
-                    {channel !== "all" && (
-                      <div>
-                        <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#475569", marginBottom: "4px" }}>
-                          {lang === "en" ? "Rejection Message When Opened On Other Platforms" : "Pesan Penolakan Jika Dibuka di Saluran Lain"}
-                        </label>
-                        <input
-                          type="text"
-                          value={rejectionMsg}
-                          onChange={(e) => setRejectionMsg(e.target.value)}
-                          style={{
-                            width: "100%",
-                            height: "36px",
-                            padding: "0 12px",
-                            borderRadius: "6px",
-                            border: "1px solid #cbd5e1",
-                            fontSize: "12px",
-                            color: "#0f172a",
-                            boxSizing: "border-box",
-                          }}
-                        />
-                      </div>
-                    )}
-                  </div>
-
-                  {/* CARD 6: ADVANCED SETTINGS */}
-                  <div
-                    style={{
-                      background: "#ffffff",
-                      border: "1px solid #e2e8f0",
-                      borderRadius: "14px",
-                      padding: "20px 24px",
-                      marginBottom: "20px",
-                      boxShadow: "0 1px 2px rgba(0,0,0,0.02)",
-                    }}
-                  >
-                    {/* Header with Collapsible Toggle */}
-                    <div
-                      onClick={() => setIsAdvancedSettingsOpen(!isAdvancedSettingsOpen)}
-                      style={{
-                        display: "flex",
-                        justifyContent: "space-between",
-                        alignItems: "center",
-                        cursor: "pointer",
-                        userSelect: "none",
-                      }}
-                    >
-                      <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#111827" }}>
-                        <span style={{ fontSize: "14px" }}>⚙️</span>
-                        <span>{lang === "en" ? "Advanced settings" : "Pengaturan lanjutan"}</span>
-                      </div>
-                      <span style={{ fontSize: "11px", color: "#6b7280", fontWeight: 600 }}>
-                        {isAdvancedSettingsOpen ? "∧" : "∨"}
-                      </span>
-                    </div>
-
-                    {/* Content Box */}
-                    {isAdvancedSettingsOpen && (
+                      {/* CARD 5: SALES CHANNEL TARGETING (OUR AMERICAN TOURISTER ENGINE SUPERPOWER) */}
                       <div
                         style={{
-                          marginTop: "16px",
-                          border: "1px solid #e2e8f0",
-                          borderRadius: "10px",
                           background: "#ffffff",
-                          overflow: "hidden",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: "14px",
+                          padding: "20px 24px",
+                          marginBottom: "20px",
+                          boxShadow: "0 1px 2px rgba(0,0,0,0.02)",
                         }}
                       >
-                        {/* Row 1: Enable manual discount code (Matching User Screenshot 2) */}
-                        <div
-                          id="manual-code-section"
-                          style={{
-                            padding: "16px 20px",
-                            borderBottom: "1px solid #f1f5f9",
-                          }}
-                        >
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "16px" }}>
-                            <div style={{ flex: 1 }}>
-                              <div style={{ fontSize: "13px", fontWeight: 600, color: "#111827" }}>
-                                {lang === "en" ? "Enable manual discount code" : "Aktifkan kode diskon manual"}
-                              </div>
-                              <div style={{ fontSize: "12px", color: "#6b7280", marginTop: "2px", lineHeight: "1.4" }}>
-                                {lang === "en"
-                                  ? "Customers must enter the discount code manually on cart/checkout to get the discount."
-                                  : "Pelanggan harus memasukkan kode diskon secara manual di keranjang/checkout untuk mendapatkan diskon."}
-                              </div>
+                        <div style={{ fontSize: "14px", fontWeight: 700, color: "#0f172a", marginBottom: "4px", display: "flex", alignItems: "center", gap: "8px" }}>
+                          <svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="#009fe3" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
+                            <path d="m9 12 2 2 4-4" />
+                          </svg>
+                          <span>{lang === "en" ? "Sales Channel Targeting & Protection" : "Target & Proteksi Saluran Penjualan"}</span>
+                        </div>
+                        <p style={{ margin: "0 0 14px 0", fontSize: "12px", color: "#64748b" }}>
+                          {lang === "en"
+                            ? "Shopify Function rules will lock this discount to only be redeemed on your designated sales channels:"
+                            : "Aturan Shopify Function akan mengunci kupon ini agar hanya bisa digunakan pada platform penjualan yang Anda tentukan:"}
+                        </p>
+
+                        <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr 1fr", gap: "12px", marginBottom: "14px" }}>
+                          {/* Option 1: Mobile App */}
+                          <div
+                            onClick={() => setChannel("mobile")}
+                            style={{
+                              border: channel === "mobile" ? "2px solid #009fe3" : "1px solid #e2e8f0",
+                              background: channel === "mobile" ? "#f0f9ff" : "#ffffff",
+                              borderRadius: "10px",
+                              padding: "14px",
+                              cursor: "pointer",
+                              transition: "all 0.15s ease",
+                            }}
+                          >
+                            <div style={{ color: channel === "mobile" ? "#0284c7" : "#64748b", marginBottom: "8px" }}>
+                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="5" y="2" width="14" height="20" rx="3" ry="3" />
+                                <path d="M10 18h4" />
+                              </svg>
                             </div>
-                            {/* Toggle Switch */}
-                            <div
-                              role="button"
-                              tabIndex={0}
-                              onClick={(e) => {
-                                e.preventDefault();
-                                e.stopPropagation();
-                                if (discountMethod === "code") {
-                                  setDiscountMethod("automatic");
-                                  setCode("");
-                                } else {
-                                  setDiscountMethod("code");
-                                  if (!code) {
-                                    handleGenerateRandomCode();
-                                  }
-                                }
-                              }}
-                              onKeyDown={(e) => {
-                                if (e.key === "Enter" || e.key === " ") {
-                                  e.preventDefault();
-                                  e.stopPropagation();
-                                  if (discountMethod === "code") {
-                                    setDiscountMethod("automatic");
-                                    setCode("");
-                                  } else {
-                                    setDiscountMethod("code");
-                                    if (!code) {
-                                      handleGenerateRandomCode();
-                                    }
-                                  }
-                                }
-                              }}
-                              style={{
-                                width: "36px",
-                                height: "20px",
-                                borderRadius: "10px",
-                                background: discountMethod === "code" ? "#0f172a" : "#cbd5e1",
-                                position: "relative",
-                                cursor: "pointer",
-                                transition: "background 0.2s ease",
-                                flexShrink: 0,
-                                marginTop: "2px",
-                              }}
-                            >
-                              <div
-                                style={{
-                                  width: "16px",
-                                  height: "16px",
-                                  borderRadius: "50%",
-                                  background: "#ffffff",
-                                  position: "absolute",
-                                  top: "2px",
-                                  left: discountMethod === "code" ? "18px" : "2px",
-                                  transition: "left 0.2s ease",
-                                  boxShadow: "0 1px 2px rgba(0,0,0,0.15)",
-                                }}
-                              />
+                            <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
+                              {lang === "en" ? "Mobile App Exclusive" : "Khusus Mobile App"}
+                            </div>
+                            <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px" }}>
+                              {lang === "en" ? "Only shoppers on iOS / Android mobile apps." : "Hanya pembeli dari aplikasi Play Store / App Store."}
                             </div>
                           </div>
 
-                          {/* When manual discount code is enabled */}
-                          {discountMethod === "code" && (
-                            <div style={{ marginTop: "14px" }}>
-                              {/* Code input + Generate random code button */}
-                              <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
-                                <input
-                                  type="text"
-                                  value={code}
-                                  onChange={(e) => setCode(e.target.value.toUpperCase())}
-                                  placeholder={lang === "en" ? "e.g. AT20, PROMO50, HEMAT" : "cth: AT20, PROMO50, HEMAT"}
-                                  style={{
-                                    flex: 1,
-                                    height: "36px",
-                                    padding: "0 12px",
-                                    borderRadius: "6px",
-                                    border: "1px solid #d1d5db",
-                                    fontSize: "13px",
-                                    fontWeight: 500,
-                                    color: "#111827",
-                                    letterSpacing: "0.5px",
-                                    backgroundColor: "#ffffff",
-                                    boxSizing: "border-box",
-                                  }}
-                                />
-                                <button
-                                  type="button"
+                          {/* Option 2: Web Only */}
+                          <div
+                            onClick={() => setChannel("web")}
+                            style={{
+                              border: channel === "web" ? "2px solid #009fe3" : "1px solid #e2e8f0",
+                              background: channel === "web" ? "#f0f9ff" : "#ffffff",
+                              borderRadius: "10px",
+                              padding: "14px",
+                              cursor: "pointer",
+                              transition: "all 0.15s ease",
+                            }}
+                          >
+                            <div style={{ color: channel === "web" ? "#0284c7" : "#64748b", marginBottom: "8px" }}>
+                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <circle cx="12" cy="12" r="10" />
+                                <line x1="2" y1="12" x2="22" y2="12" />
+                                <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
+                              </svg>
+                            </div>
+                            <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
+                              {lang === "en" ? "Website Only" : "Khusus Website"}
+                            </div>
+                            <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px" }}>
+                              {lang === "en" ? "Only shoppers on americantourister.com browser." : "Hanya pembeli browser americantourister.com."}
+                            </div>
+                          </div>
+
+                          {/* Option 3: All Channels */}
+                          <div
+                            onClick={() => setChannel("all")}
+                            style={{
+                              border: channel === "all" ? "2px solid #009fe3" : "1px solid #e2e8f0",
+                              background: channel === "all" ? "#f0f9ff" : "#ffffff",
+                              borderRadius: "10px",
+                              padding: "14px",
+                              cursor: "pointer",
+                              transition: "all 0.15s ease",
+                            }}
+                          >
+                            <div style={{ color: channel === "all" ? "#0284c7" : "#64748b", marginBottom: "8px" }}>
+                              <svg width="20" height="20" viewBox="0 0 24 24" fill="none" stroke="currentColor" strokeWidth="1.9" strokeLinecap="round" strokeLinejoin="round">
+                                <rect x="2" y="3" width="20" height="14" rx="2" ry="2" />
+                                <line x1="8" y1="21" x2="16" y2="21" />
+                                <line x1="12" y1="17" x2="12" y2="21" />
+                              </svg>
+                            </div>
+                            <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
+                              {lang === "en" ? "All Channels" : "Semua Saluran"}
+                            </div>
+                            <div style={{ fontSize: "11px", color: "#64748b", marginTop: "4px" }}>
+                              {lang === "en" ? "Valid on both Website and Mobile Apps." : "Berlaku di Website maupun Aplikasi Mobile."}
+                            </div>
+                          </div>
+                        </div>
+
+                        {channel !== "all" && (
+                          <div>
+                            <label style={{ display: "block", fontSize: "12px", fontWeight: 600, color: "#475569", marginBottom: "4px" }}>
+                              {lang === "en" ? "Rejection Message When Opened On Other Platforms" : "Pesan Penolakan Jika Dibuka di Saluran Lain"}
+                            </label>
+                            <input
+                              type="text"
+                              value={rejectionMsg}
+                              onChange={(e) => setRejectionMsg(e.target.value)}
+                              style={{
+                                width: "100%",
+                                height: "36px",
+                                padding: "0 12px",
+                                borderRadius: "6px",
+                                border: "1px solid #cbd5e1",
+                                fontSize: "12px",
+                                color: "#0f172a",
+                                boxSizing: "border-box",
+                              }}
+                            />
+                          </div>
+                        )}
+                      </div>
+
+                      {/* CARD 6: ADVANCED SETTINGS */}
+                      <div
+                        style={{
+                          background: "#ffffff",
+                          border: "1px solid #e2e8f0",
+                          borderRadius: "14px",
+                          padding: "20px 24px",
+                          marginBottom: "20px",
+                          boxShadow: "0 1px 2px rgba(0,0,0,0.02)",
+                        }}
+                      >
+                        {/* Header with Collapsible Toggle */}
+                        <div
+                          onClick={() => setIsAdvancedSettingsOpen(!isAdvancedSettingsOpen)}
+                          style={{
+                            display: "flex",
+                            justifyContent: "space-between",
+                            alignItems: "center",
+                            cursor: "pointer",
+                            userSelect: "none",
+                          }}
+                        >
+                          <div style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "13px", fontWeight: 600, color: "#111827" }}>
+                            <span style={{ fontSize: "14px" }}>⚙️</span>
+                            <span>{lang === "en" ? "Advanced settings" : "Pengaturan lanjutan"}</span>
+                          </div>
+                          <span style={{ fontSize: "11px", color: "#6b7280", fontWeight: 600 }}>
+                            {isAdvancedSettingsOpen ? "∧" : "∨"}
+                          </span>
+                        </div>
+
+                        {/* Content Box */}
+                        {isAdvancedSettingsOpen && (
+                          <div
+                            style={{
+                              marginTop: "16px",
+                              border: "1px solid #e2e8f0",
+                              borderRadius: "10px",
+                              background: "#ffffff",
+                              overflow: "hidden",
+                            }}
+                          >
+                            {/* Row 1: Enable manual discount code (Matching User Screenshot 2) */}
+                            <div
+                              id="manual-code-section"
+                              style={{
+                                padding: "16px 20px",
+                                borderBottom: "1px solid #f1f5f9",
+                              }}
+                            >
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "16px" }}>
+                                <div style={{ flex: 1 }}>
+                                  <div style={{ fontSize: "13px", fontWeight: 600, color: "#111827" }}>
+                                    {lang === "en" ? "Enable manual discount code" : "Aktifkan kode diskon manual"}
+                                  </div>
+                                  <div style={{ fontSize: "12px", color: "#6b7280", marginTop: "2px", lineHeight: "1.4" }}>
+                                    {lang === "en"
+                                      ? "Customers must enter the discount code manually on cart/checkout to get the discount."
+                                      : "Pelanggan harus memasukkan kode diskon secara manual di keranjang/checkout untuk mendapatkan diskon."}
+                                  </div>
+                                </div>
+                                {/* Toggle Switch */}
+                                <div
+                                  role="button"
+                                  tabIndex={0}
                                   onClick={(e) => {
                                     e.preventDefault();
                                     e.stopPropagation();
-                                    handleGenerateRandomCode();
+                                    if (discountMethod === "code") {
+                                      setDiscountMethod("automatic");
+                                      setCode("");
+                                    } else {
+                                      setDiscountMethod("code");
+                                      if (!code) {
+                                        handleGenerateRandomCode();
+                                      }
+                                    }
+                                  }}
+                                  onKeyDown={(e) => {
+                                    if (e.key === "Enter" || e.key === " ") {
+                                      e.preventDefault();
+                                      e.stopPropagation();
+                                      if (discountMethod === "code") {
+                                        setDiscountMethod("automatic");
+                                        setCode("");
+                                      } else {
+                                        setDiscountMethod("code");
+                                        if (!code) {
+                                          handleGenerateRandomCode();
+                                        }
+                                      }
+                                    }
                                   }}
                                   style={{
-                                    background: "#ffffff",
-                                    border: "1px solid #d1d5db",
-                                    borderRadius: "6px",
-                                    padding: "0 14px",
-                                    height: "36px",
-                                    fontSize: "12px",
-                                    fontWeight: 500,
-                                    color: "#111827",
+                                    width: "36px",
+                                    height: "20px",
+                                    borderRadius: "10px",
+                                    background: discountMethod === "code" ? "#0f172a" : "#cbd5e1",
+                                    position: "relative",
                                     cursor: "pointer",
-                                    whiteSpace: "nowrap",
-                                    transition: "all 0.15s ease",
+                                    transition: "background 0.2s ease",
+                                    flexShrink: 0,
+                                    marginTop: "2px",
                                   }}
-                                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f9fafb")}
-                                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "#ffffff")}
                                 >
-                                  {lang === "en" ? "Generate random code" : "Generate random code"}
-                                </button>
-                              </div>
-
-                              {/* Bulk discount generator banner matching Screenshot 2 */}
-                              <div
-                                style={{
-                                  marginTop: "12px",
-                                  border: "1px solid #e5e7eb",
-                                  borderRadius: "8px",
-                                  padding: "10px 14px",
-                                  background: "#ffffff",
-                                  display: "flex",
-                                  alignItems: "center",
-                                  justifyContent: "space-between",
-                                  gap: "12px",
-                                }}
-                              >
-                                <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
-                                  {/* Icon matching Screenshot 2 */}
                                   <div
                                     style={{
-                                      width: "32px",
-                                      height: "32px",
-                                      borderRadius: "6px",
-                                      background: "#0f172a",
+                                      width: "16px",
+                                      height: "16px",
+                                      borderRadius: "50%",
+                                      background: "#ffffff",
+                                      position: "absolute",
+                                      top: "2px",
+                                      left: discountMethod === "code" ? "18px" : "2px",
+                                      transition: "left 0.2s ease",
+                                      boxShadow: "0 1px 2px rgba(0,0,0,0.15)",
+                                    }}
+                                  />
+                                </div>
+                              </div>
+
+                              {/* When manual discount code is enabled */}
+                              {discountMethod === "code" && (
+                                <div style={{ marginTop: "14px" }}>
+                                  {/* Code input + Generate random code button */}
+                                  <div style={{ display: "flex", gap: "8px", alignItems: "center" }}>
+                                    <input
+                                      type="text"
+                                      value={code}
+                                      onChange={(e) => setCode(e.target.value.toUpperCase())}
+                                      placeholder={lang === "en" ? "e.g. AT20, PROMO50, HEMAT" : "cth: AT20, PROMO50, HEMAT"}
+                                      style={{
+                                        flex: 1,
+                                        height: "36px",
+                                        padding: "0 12px",
+                                        borderRadius: "6px",
+                                        border: "1px solid #d1d5db",
+                                        fontSize: "13px",
+                                        fontWeight: 500,
+                                        color: "#111827",
+                                        letterSpacing: "0.5px",
+                                        backgroundColor: "#ffffff",
+                                        boxSizing: "border-box",
+                                      }}
+                                    />
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.preventDefault();
+                                        e.stopPropagation();
+                                        handleGenerateRandomCode();
+                                      }}
+                                      style={{
+                                        background: "#ffffff",
+                                        border: "1px solid #d1d5db",
+                                        borderRadius: "6px",
+                                        padding: "0 14px",
+                                        height: "36px",
+                                        fontSize: "12px",
+                                        fontWeight: 500,
+                                        color: "#111827",
+                                        cursor: "pointer",
+                                        whiteSpace: "nowrap",
+                                        transition: "all 0.15s ease",
+                                      }}
+                                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f9fafb")}
+                                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "#ffffff")}
+                                    >
+                                      {lang === "en" ? "Generate random code" : "Generate random code"}
+                                    </button>
+                                  </div>
+
+                                  {/* Bulk discount generator banner matching Screenshot 2 */}
+                                  <div
+                                    style={{
+                                      marginTop: "12px",
+                                      border: "1px solid #e5e7eb",
+                                      borderRadius: "8px",
+                                      padding: "10px 14px",
+                                      background: "#ffffff",
                                       display: "flex",
                                       alignItems: "center",
-                                      justifyContent: "center",
-                                      flexShrink: 0,
-                                      position: "relative",
+                                      justifyContent: "space-between",
+                                      gap: "12px",
                                     }}
                                   >
-                                    <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
-                                      <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
-                                      <line x1="7" y1="7" x2="7.01" y2="7" />
-                                    </svg>
-                                    <div
-                                      style={{
-                                        position: "absolute",
-                                        top: "-3px",
-                                        right: "-3px",
-                                        width: "12px",
-                                        height: "12px",
-                                        borderRadius: "50%",
-                                        background: "#2563eb",
-                                        color: "#ffffff",
-                                        fontSize: "9px",
-                                        fontWeight: 900,
-                                        display: "flex",
-                                        alignItems: "center",
-                                        justifyContent: "center",
-                                        border: "1.5px solid #ffffff",
-                                      }}
-                                    >
-                                      +
-                                    </div>
-                                  </div>
-
-                                  <div>
-                                    <div style={{ fontSize: "12px", fontWeight: 500, color: "#111827" }}>
-                                      {lang === "en"
-                                        ? "Need one-time-use codes for an email or influencer campaign?"
-                                        : "Butuh kode sekali pakai untuk email atau kampanye influencer?"}
-                                    </div>
-                                    <div style={{ fontSize: "11px", color: "#6b7280", marginTop: "1px" }}>
-                                      {lang === "en"
-                                        ? "Generate thousands from this discount in seconds."
-                                        : "Generate ribuan kode dari diskon ini dalam hitungan detik."}
-                                    </div>
-                                  </div>
-                                </div>
-
-                                <button
-                                  type="button"
-                                  onClick={() => {
-                                    setBulkPrefix((code || "SAVE") + "-");
-                                    setIsBulkModalOpen(true);
-                                  }}
-                                  style={{
-                                    background: "#ffffff",
-                                    border: "1px solid #d1d5db",
-                                    borderRadius: "6px",
-                                    padding: "0 12px",
-                                    height: "30px",
-                                    fontSize: "11.5px",
-                                    fontWeight: 500,
-                                    color: "#111827",
-                                    cursor: "pointer",
-                                    whiteSpace: "nowrap",
-                                    transition: "all 0.15s ease",
-                                    flexShrink: 0,
-                                  }}
-                                  onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f9fafb")}
-                                  onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "#ffffff")}
-                                >
-                                  {lang === "en" ? "Bulk discount generator" : "Bulk discount generator"}
-                                </button>
-                              </div>
-
-                              {/* Maximum discount uses (Matching Screenshot 2) */}
-                              <div style={{ marginTop: "18px" }}>
-                                <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#111827", marginBottom: "10px" }}>
-                                  {lang === "en" ? "Maximum discount uses" : "Batas penggunaan diskon"}
-                                </div>
-
-                                <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                                  {/* Limit number of times this discount can be used in total */}
-                                  <div>
-                                    <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "#374151", cursor: "pointer" }}>
-                                      <input
-                                        type="checkbox"
-                                        checked={usageLimitEnabled}
-                                        onChange={(e) => setUsageLimitEnabled(e.target.checked)}
-                                        style={{ width: "14px", height: "14px", accentColor: "#0f172a", cursor: "pointer" }}
-                                      />
-                                      <span>
-                                        {lang === "en"
-                                          ? "Limit number of times this discount can be used in total"
-                                          : "Batasi berapa kali diskon ini dapat digunakan secara total"}
-                                      </span>
-                                    </label>
-
-                                    {usageLimitEnabled && (
-                                      <div style={{ marginLeft: "22px", marginTop: "6px" }}>
-                                        <input
-                                          type="number"
-                                          min="1"
-                                          value={usageLimit}
-                                          onChange={(e) => setUsageLimit(e.target.value)}
-                                          placeholder="100"
+                                    <div style={{ display: "flex", alignItems: "center", gap: "10px" }}>
+                                      {/* Icon matching Screenshot 2 */}
+                                      <div
+                                        style={{
+                                          width: "32px",
+                                          height: "32px",
+                                          borderRadius: "6px",
+                                          background: "#0f172a",
+                                          display: "flex",
+                                          alignItems: "center",
+                                          justifyContent: "center",
+                                          flexShrink: 0,
+                                          position: "relative",
+                                        }}
+                                      >
+                                        <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="#ffffff" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                          <path d="M20.59 13.41l-7.17 7.17a2 2 0 0 1-2.83 0L2 12V2h10l8.59 8.59a2 2 0 0 1 0 2.82z" />
+                                          <line x1="7" y1="7" x2="7.01" y2="7" />
+                                        </svg>
+                                        <div
                                           style={{
-                                            width: "110px",
-                                            height: "32px",
-                                            padding: "0 8px",
-                                            borderRadius: "6px",
-                                            border: "1px solid #d1d5db",
-                                            fontSize: "12px",
-                                            fontWeight: 500,
-                                            color: "#111827",
-                                            boxSizing: "border-box",
+                                            position: "absolute",
+                                            top: "-3px",
+                                            right: "-3px",
+                                            width: "12px",
+                                            height: "12px",
+                                            borderRadius: "50%",
+                                            background: "#2563eb",
+                                            color: "#ffffff",
+                                            fontSize: "9px",
+                                            fontWeight: 900,
+                                            display: "flex",
+                                            alignItems: "center",
+                                            justifyContent: "center",
+                                            border: "1.5px solid #ffffff",
                                           }}
-                                        />
-                                        <span style={{ fontSize: "11.5px", color: "#6b7280", marginLeft: "6px" }}>
-                                          {lang === "en" ? "times" : "kali"}
-                                        </span>
+                                        >
+                                          +
+                                        </div>
                                       </div>
-                                    )}
+
+                                      <div>
+                                        <div style={{ fontSize: "12px", fontWeight: 500, color: "#111827" }}>
+                                          {lang === "en"
+                                            ? "Need one-time-use codes for an email or influencer campaign?"
+                                            : "Butuh kode sekali pakai untuk email atau kampanye influencer?"}
+                                        </div>
+                                        <div style={{ fontSize: "11px", color: "#6b7280", marginTop: "1px" }}>
+                                          {lang === "en"
+                                            ? "Generate thousands from this discount in seconds."
+                                            : "Generate ribuan kode dari diskon ini dalam hitungan detik."}
+                                        </div>
+                                      </div>
+                                    </div>
+
+                                    <button
+                                      type="button"
+                                      onClick={() => {
+                                        if (editingDiscountId?.startsWith("gid://shopify/DiscountCodeNode/")) {
+                                          setBulkDiscountId(editingDiscountId);
+                                        }
+                                        setBulkPrefix((code || "SAVE") + "-");
+                                        setGeneratedCodesResult(null);
+                                        setIsBulkModalOpen(true);
+                                      }}
+                                      style={{
+                                        background: "#ffffff",
+                                        border: "1px solid #d1d5db",
+                                        borderRadius: "6px",
+                                        padding: "0 12px",
+                                        height: "30px",
+                                        fontSize: "11.5px",
+                                        fontWeight: 500,
+                                        color: "#111827",
+                                        cursor: "pointer",
+                                        whiteSpace: "nowrap",
+                                        transition: "all 0.15s ease",
+                                        flexShrink: 0,
+                                      }}
+                                      onMouseEnter={(e) => (e.currentTarget.style.backgroundColor = "#f9fafb")}
+                                      onMouseLeave={(e) => (e.currentTarget.style.backgroundColor = "#ffffff")}
+                                    >
+                                      {lang === "en" ? "Bulk discount generator" : "Bulk discount generator"}
+                                    </button>
                                   </div>
 
-                                  {/* Limit to one use per customer */}
-                                  <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "#374151", cursor: "pointer" }}>
-                                    <input
-                                      type="checkbox"
-                                      checked={appliesOncePerCustomer}
-                                      onChange={(e) => setAppliesOncePerCustomer(e.target.checked)}
-                                      style={{ width: "14px", height: "14px", accentColor: "#0f172a", cursor: "pointer" }}
-                                    />
-                                    <span>
-                                      {lang === "en"
-                                        ? "Limit to one use per customer"
-                                        : "Batasi satu penggunaan per pelanggan"}
-                                    </span>
-                                  </label>
+                                  {/* Maximum discount uses (Matching Screenshot 2) */}
+                                  <div style={{ marginTop: "18px" }}>
+                                    <div style={{ fontSize: "12.5px", fontWeight: 600, color: "#111827", marginBottom: "10px" }}>
+                                      {lang === "en" ? "Maximum discount uses" : "Batas penggunaan diskon"}
+                                    </div>
+
+                                    <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                                      {/* Limit number of times this discount can be used in total */}
+                                      <div>
+                                        <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "#374151", cursor: "pointer" }}>
+                                          <input
+                                            type="checkbox"
+                                            checked={usageLimitEnabled}
+                                            onChange={(e) => setUsageLimitEnabled(e.target.checked)}
+                                            style={{ width: "14px", height: "14px", accentColor: "#0f172a", cursor: "pointer" }}
+                                          />
+                                          <span>
+                                            {lang === "en"
+                                              ? "Limit number of times this discount can be used in total"
+                                              : "Batasi berapa kali diskon ini dapat digunakan secara total"}
+                                          </span>
+                                        </label>
+
+                                        {usageLimitEnabled && (
+                                          <div style={{ marginLeft: "22px", marginTop: "6px" }}>
+                                            <input
+                                              type="number"
+                                              min="1"
+                                              value={usageLimit}
+                                              onChange={(e) => setUsageLimit(e.target.value)}
+                                              placeholder="100"
+                                              style={{
+                                                width: "110px",
+                                                height: "32px",
+                                                padding: "0 8px",
+                                                borderRadius: "6px",
+                                                border: "1px solid #d1d5db",
+                                                fontSize: "12px",
+                                                fontWeight: 500,
+                                                color: "#111827",
+                                                boxSizing: "border-box",
+                                              }}
+                                            />
+                                            <span style={{ fontSize: "11.5px", color: "#6b7280", marginLeft: "6px" }}>
+                                              {lang === "en" ? "times" : "kali"}
+                                            </span>
+                                          </div>
+                                        )}
+                                      </div>
+
+                                      {/* Limit to one use per customer */}
+                                      <label style={{ display: "flex", alignItems: "center", gap: "8px", fontSize: "12px", color: "#374151", cursor: "pointer" }}>
+                                        <input
+                                          type="checkbox"
+                                          checked={appliesOncePerCustomer}
+                                          onChange={(e) => setAppliesOncePerCustomer(e.target.checked)}
+                                          style={{ width: "14px", height: "14px", accentColor: "#0f172a", cursor: "pointer" }}
+                                        />
+                                        <span>
+                                          {lang === "en"
+                                            ? "Limit to one use per customer"
+                                            : "Batasi satu penggunaan per pelanggan"}
+                                        </span>
+                                      </label>
+                                    </div>
+                                  </div>
                                 </div>
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Row 2: Automatically add free gift */}
-                        <div
-                          style={{
-                            padding: "16px 20px",
-                            borderBottom: "1px solid #f1f5f9",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "flex-start",
-                            gap: "16px",
-                          }}
-                        >
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
-                              {lang === "en" ? "Automatically add free gift" : "Tambahkan hadiah gratis otomatis"}
-                            </div>
-                            <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px", lineHeight: "1.4" }}>
-                              {lang === "en"
-                                ? "Add the free gift to the cart automatically when its option unlocks"
-                                : "Tambahkan hadiah gratis ke keranjang secara otomatis saat opsinya terbuka"}
-                            </div>
-                          </div>
-                          <div
-                            onClick={() => setAutoAddFreeGift(!autoAddFreeGift)}
-                            style={{
-                              width: "36px",
-                              height: "20px",
-                              borderRadius: "10px",
-                              background: autoAddFreeGift ? "#0f172a" : "#cbd5e1",
-                              position: "relative",
-                              cursor: "pointer",
-                              transition: "background 0.2s ease",
-                              flexShrink: 0,
-                              marginTop: "2px",
-                            }}
-                          >
-                            <div
-                              style={{
-                                width: "16px",
-                                height: "16px",
-                                borderRadius: "50%",
-                                background: "#ffffff",
-                                position: "absolute",
-                                top: "2px",
-                                left: autoAddFreeGift ? "18px" : "2px",
-                                transition: "left 0.2s ease",
-                              }}
-                            />
-                          </div>
-                        </div>
-
-                        {/* Row 3: Add Free gift from the highest tier */}
-                        <div
-                          style={{
-                            padding: "16px 20px",
-                            borderBottom: "1px solid #f1f5f9",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "flex-start",
-                            gap: "16px",
-                          }}
-                        >
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
-                              {lang === "en" ? "Add Free gift from the highest tier" : "Tambahkan hadiah gratis dari tingkatan tertinggi"}
-                            </div>
-                            <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px", lineHeight: "1.4" }}>
-                              {lang === "en"
-                                ? "If enabled, customer will only get free gift from the highest unlocked option only"
-                                : "Jika diaktifkan, pelanggan hanya akan menerima hadiah gratis dari opsi tertinggi yang terbuka"}
-                            </div>
-                          </div>
-                          <div
-                            onClick={() => setGiftHighestTierOnly(!giftHighestTierOnly)}
-                            style={{
-                              width: "36px",
-                              height: "20px",
-                              borderRadius: "10px",
-                              background: giftHighestTierOnly ? "#0f172a" : "#cbd5e1",
-                              position: "relative",
-                              cursor: "pointer",
-                              transition: "background 0.2s ease",
-                              flexShrink: 0,
-                              marginTop: "2px",
-                            }}
-                          >
-                            <div
-                              style={{
-                                width: "16px",
-                                height: "16px",
-                                borderRadius: "50%",
-                                background: "#ffffff",
-                                position: "absolute",
-                                top: "2px",
-                                left: giftHighestTierOnly ? "18px" : "2px",
-                                transition: "left 0.2s ease",
-                              }}
-                            />
-                          </div>
-                        </div>
-
-                        {/* Row 4: Enable offer on POS */}
-                        <div
-                          style={{
-                            padding: "16px 20px",
-                            borderBottom: "1px solid #f1f5f9",
-                          }}
-                        >
-                          <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a", marginBottom: "8px" }}>
-                            {lang === "en" ? "Enable offer on POS" : "Aktifkan penawaran pada POS"}
-                          </div>
-                          <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
-                            <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "13px", color: "#0f172a", cursor: "pointer" }}>
-                              <input
-                                type="checkbox"
-                                checked={channelOnlineStore}
-                                onChange={(e) => setChannelOnlineStore(e.target.checked)}
-                                style={{ width: "16px", height: "16px", accentColor: "#0f172a" }}
-                              />
-                              <span>{lang === "en" ? "Online store" : "Toko online (Website)"}</span>
-                            </label>
-                            <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "13px", color: "#0f172a", cursor: "pointer" }}>
-                              <input
-                                type="checkbox"
-                                checked={channelPos}
-                                onChange={(e) => setChannelPos(e.target.checked)}
-                                style={{ width: "16px", height: "16px", accentColor: "#0f172a" }}
-                              />
-                              <span>POS</span>
-                            </label>
-                          </div>
-                        </div>
-
-                        {/* Row 5: Make this offer private (Custom URL) */}
-                        <div
-                          style={{
-                            padding: "16px 20px",
-                            borderBottom: "1px solid #f1f5f9",
-                          }}
-                        >
-                          <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "16px" }}>
-                            <div style={{ flex: 1 }}>
-                              <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
-                                {lang === "en" ? "Make this offer private (Custom URL)" : "Jadikan penawaran ini privat (URL Khusus)"}
-                              </div>
-                              <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px", lineHeight: "1.4" }}>
-                                {lang === "en"
-                                  ? "Only visitors with this link will be able to see and claim it."
-                                  : "Hanya pengunjung dengan tautan ini yang dapat melihat dan mengklaim penawaran."}
-                              </div>
-                            </div>
-                            <div
-                              onClick={() => setIsPrivateOffer(!isPrivateOffer)}
-                              style={{
-                                width: "36px",
-                                height: "20px",
-                                borderRadius: "10px",
-                                background: isPrivateOffer ? "#0f172a" : "#cbd5e1",
-                                position: "relative",
-                                cursor: "pointer",
-                                transition: "background 0.2s ease",
-                                flexShrink: 0,
-                                marginTop: "2px",
-                              }}
-                            >
-                              <div
-                                style={{
-                                  width: "16px",
-                                  height: "16px",
-                                  borderRadius: "50%",
-                                  background: "#ffffff",
-                                  position: "absolute",
-                                  top: "2px",
-                                  left: isPrivateOffer ? "18px" : "2px",
-                                  transition: "left 0.2s ease",
-                                }}
-                              />
-                            </div>
-                          </div>
-
-                          {isPrivateOffer && (
-                            <div
-                              style={{
-                                marginTop: "10px",
-                                background: "#f8fafc",
-                                padding: "10px 14px",
-                                borderRadius: "8px",
-                                border: "1px solid #cbd5e1",
-                              }}
-                            >
-                              <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "4px" }}>
-                                {lang === "en" ? "Direct claim URL:" : "Tautan klaim langsung:"}
-                              </div>
-                              <div style={{ fontSize: "12px", fontFamily: "monospace", color: "#0f172a", background: "#ffffff", padding: "6px 10px", borderRadius: "4px", border: "1px solid #e2e8f0" }}>
-                                {`https://americantourister.co.id/discount/${code || "special-deal"}?redirect=/collections/all`}
-                              </div>
-                            </div>
-                          )}
-                        </div>
-
-                        {/* Row 6: Use this feature only as a widget */}
-                        <div
-                          style={{
-                            padding: "16px 20px",
-                            display: "flex",
-                            justifyContent: "space-between",
-                            alignItems: "flex-start",
-                            gap: "16px",
-                          }}
-                        >
-                          <div style={{ flex: 1 }}>
-                            <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
-                              {lang === "en" ? "Use this feature only as a widget" : "Gunakan fitur ini hanya sebagai widget"}
-                            </div>
-                            <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px", lineHeight: "1.4" }}>
-                              {lang === "en" ? (
-                                <>The discount is disabled, products must be manually added at full price. <span style={{ color: "#4f46e5", cursor: "pointer", textDecoration: "underline" }}>Learn more</span></>
-                              ) : (
-                                <>Diskon dinonaktifkan, produk harus ditambahkan secara manual dengan harga penuh. <span style={{ color: "#4f46e5", cursor: "pointer", textDecoration: "underline" }}>Pelajari selengkapnya</span></>
                               )}
                             </div>
-                          </div>
-                          <div
-                            onClick={() => setWidgetOnlyMode(!widgetOnlyMode)}
-                            style={{
-                              width: "36px",
-                              height: "20px",
-                              borderRadius: "10px",
-                              background: widgetOnlyMode ? "#0f172a" : "#cbd5e1",
-                              position: "relative",
-                              cursor: "pointer",
-                              transition: "background 0.2s ease",
-                              flexShrink: 0,
-                              marginTop: "2px",
-                            }}
-                          >
+
+                            {/* Row 2: Automatically add free gift */}
                             <div
                               style={{
-                                width: "16px",
-                                height: "16px",
-                                borderRadius: "50%",
-                                background: "#ffffff",
-                                position: "absolute",
-                                top: "2px",
-                                left: widgetOnlyMode ? "18px" : "2px",
-                                transition: "left 0.2s ease",
+                                padding: "16px 20px",
+                                borderBottom: "1px solid #f1f5f9",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "flex-start",
+                                gap: "16px",
                               }}
-                            />
+                            >
+                              <div style={{ flex: 1 }}>
+                                <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
+                                  {lang === "en" ? "Automatically add free gift" : "Tambahkan hadiah gratis otomatis"}
+                                </div>
+                                <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px", lineHeight: "1.4" }}>
+                                  {lang === "en"
+                                    ? "Add the free gift to the cart automatically when its option unlocks"
+                                    : "Tambahkan hadiah gratis ke keranjang secara otomatis saat opsinya terbuka"}
+                                </div>
+                              </div>
+                              <div
+                                onClick={() => setAutoAddFreeGift(!autoAddFreeGift)}
+                                style={{
+                                  width: "36px",
+                                  height: "20px",
+                                  borderRadius: "10px",
+                                  background: autoAddFreeGift ? "#0f172a" : "#cbd5e1",
+                                  position: "relative",
+                                  cursor: "pointer",
+                                  transition: "background 0.2s ease",
+                                  flexShrink: 0,
+                                  marginTop: "2px",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: "16px",
+                                    height: "16px",
+                                    borderRadius: "50%",
+                                    background: "#ffffff",
+                                    position: "absolute",
+                                    top: "2px",
+                                    left: autoAddFreeGift ? "18px" : "2px",
+                                    transition: "left 0.2s ease",
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Row 3: Add Free gift from the highest tier */}
+                            <div
+                              style={{
+                                padding: "16px 20px",
+                                borderBottom: "1px solid #f1f5f9",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "flex-start",
+                                gap: "16px",
+                              }}
+                            >
+                              <div style={{ flex: 1 }}>
+                                <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
+                                  {lang === "en" ? "Add Free gift from the highest tier" : "Tambahkan hadiah gratis dari tingkatan tertinggi"}
+                                </div>
+                                <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px", lineHeight: "1.4" }}>
+                                  {lang === "en"
+                                    ? "If enabled, customer will only get free gift from the highest unlocked option only"
+                                    : "Jika diaktifkan, pelanggan hanya akan menerima hadiah gratis dari opsi tertinggi yang terbuka"}
+                                </div>
+                              </div>
+                              <div
+                                onClick={() => setGiftHighestTierOnly(!giftHighestTierOnly)}
+                                style={{
+                                  width: "36px",
+                                  height: "20px",
+                                  borderRadius: "10px",
+                                  background: giftHighestTierOnly ? "#0f172a" : "#cbd5e1",
+                                  position: "relative",
+                                  cursor: "pointer",
+                                  transition: "background 0.2s ease",
+                                  flexShrink: 0,
+                                  marginTop: "2px",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: "16px",
+                                    height: "16px",
+                                    borderRadius: "50%",
+                                    background: "#ffffff",
+                                    position: "absolute",
+                                    top: "2px",
+                                    left: giftHighestTierOnly ? "18px" : "2px",
+                                    transition: "left 0.2s ease",
+                                  }}
+                                />
+                              </div>
+                            </div>
+
+                            {/* Row 4: Enable offer on POS */}
+                            <div
+                              style={{
+                                padding: "16px 20px",
+                                borderBottom: "1px solid #f1f5f9",
+                              }}
+                            >
+                              <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a", marginBottom: "8px" }}>
+                                {lang === "en" ? "Enable offer on POS" : "Aktifkan penawaran pada POS"}
+                              </div>
+                              <div style={{ display: "flex", flexDirection: "column", gap: "8px" }}>
+                                <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "13px", color: "#0f172a", cursor: "pointer" }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={channelOnlineStore}
+                                    onChange={(e) => setChannelOnlineStore(e.target.checked)}
+                                    style={{ width: "16px", height: "16px", accentColor: "#0f172a" }}
+                                  />
+                                  <span>{lang === "en" ? "Online store" : "Toko online (Website)"}</span>
+                                </label>
+                                <label style={{ display: "flex", alignItems: "center", gap: "10px", fontSize: "13px", color: "#0f172a", cursor: "pointer" }}>
+                                  <input
+                                    type="checkbox"
+                                    checked={channelPos}
+                                    onChange={(e) => setChannelPos(e.target.checked)}
+                                    style={{ width: "16px", height: "16px", accentColor: "#0f172a" }}
+                                  />
+                                  <span>POS</span>
+                                </label>
+                              </div>
+                            </div>
+
+                            {/* Row 5: Make this offer private (Custom URL) */}
+                            <div
+                              style={{
+                                padding: "16px 20px",
+                                borderBottom: "1px solid #f1f5f9",
+                              }}
+                            >
+                              <div style={{ display: "flex", justifyContent: "space-between", alignItems: "flex-start", gap: "16px" }}>
+                                <div style={{ flex: 1 }}>
+                                  <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
+                                    {lang === "en" ? "Make this offer private (Custom URL)" : "Jadikan penawaran ini privat (URL Khusus)"}
+                                  </div>
+                                  <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px", lineHeight: "1.4" }}>
+                                    {lang === "en"
+                                      ? "Only visitors with this link will be able to see and claim it."
+                                      : "Hanya pengunjung dengan tautan ini yang dapat melihat dan mengklaim penawaran."}
+                                  </div>
+                                </div>
+                                <div
+                                  onClick={() => setIsPrivateOffer(!isPrivateOffer)}
+                                  style={{
+                                    width: "36px",
+                                    height: "20px",
+                                    borderRadius: "10px",
+                                    background: isPrivateOffer ? "#0f172a" : "#cbd5e1",
+                                    position: "relative",
+                                    cursor: "pointer",
+                                    transition: "background 0.2s ease",
+                                    flexShrink: 0,
+                                    marginTop: "2px",
+                                  }}
+                                >
+                                  <div
+                                    style={{
+                                      width: "16px",
+                                      height: "16px",
+                                      borderRadius: "50%",
+                                      background: "#ffffff",
+                                      position: "absolute",
+                                      top: "2px",
+                                      left: isPrivateOffer ? "18px" : "2px",
+                                      transition: "left 0.2s ease",
+                                    }}
+                                  />
+                                </div>
+                              </div>
+
+                              {isPrivateOffer && (
+                                <div
+                                  style={{
+                                    marginTop: "10px",
+                                    background: "#f8fafc",
+                                    padding: "10px 14px",
+                                    borderRadius: "8px",
+                                    border: "1px solid #cbd5e1",
+                                  }}
+                                >
+                                  <div style={{ fontSize: "11px", color: "#64748b", marginBottom: "4px" }}>
+                                    {lang === "en" ? "Direct claim URL:" : "Tautan klaim langsung:"}
+                                  </div>
+                                  <div style={{ fontSize: "12px", fontFamily: "monospace", color: "#0f172a", background: "#ffffff", padding: "6px 10px", borderRadius: "4px", border: "1px solid #e2e8f0" }}>
+                                    {`https://americantourister.co.id/discount/${code || "special-deal"}?redirect=/collections/all`}
+                                  </div>
+                                </div>
+                              )}
+                            </div>
+
+                            {/* Row 6: Use this feature only as a widget */}
+                            <div
+                              style={{
+                                padding: "16px 20px",
+                                display: "flex",
+                                justifyContent: "space-between",
+                                alignItems: "flex-start",
+                                gap: "16px",
+                              }}
+                            >
+                              <div style={{ flex: 1 }}>
+                                <div style={{ fontSize: "13px", fontWeight: 700, color: "#0f172a" }}>
+                                  {lang === "en" ? "Use this feature only as a widget" : "Gunakan fitur ini hanya sebagai widget"}
+                                </div>
+                                <div style={{ fontSize: "12px", color: "#64748b", marginTop: "2px", lineHeight: "1.4" }}>
+                                  {lang === "en" ? (
+                                    <>The discount is disabled, products must be manually added at full price. <span style={{ color: "#4f46e5", cursor: "pointer", textDecoration: "underline" }}>Learn more</span></>
+                                  ) : (
+                                    <>Diskon dinonaktifkan, produk harus ditambahkan secara manual dengan harga penuh. <span style={{ color: "#4f46e5", cursor: "pointer", textDecoration: "underline" }}>Pelajari selengkapnya</span></>
+                                  )}
+                                </div>
+                              </div>
+                              <div
+                                onClick={() => setWidgetOnlyMode(!widgetOnlyMode)}
+                                style={{
+                                  width: "36px",
+                                  height: "20px",
+                                  borderRadius: "10px",
+                                  background: widgetOnlyMode ? "#0f172a" : "#cbd5e1",
+                                  position: "relative",
+                                  cursor: "pointer",
+                                  transition: "background 0.2s ease",
+                                  flexShrink: 0,
+                                  marginTop: "2px",
+                                }}
+                              >
+                                <div
+                                  style={{
+                                    width: "16px",
+                                    height: "16px",
+                                    borderRadius: "50%",
+                                    background: "#ffffff",
+                                    position: "absolute",
+                                    top: "2px",
+                                    left: widgetOnlyMode ? "18px" : "2px",
+                                    transition: "left 0.2s ease",
+                                  }}
+                                />
+                              </div>
+                            </div>
                           </div>
-                        </div>
+                        )}
                       </div>
-                    )}
-                  </div>
                     </>
                   )}
                 </form>
@@ -10248,14 +10353,32 @@ export default function Index() {
                 {selectedTemplateKey === "free_gift_checkout" && (
                   <FreeGiftCheckoutSidebar
                     lang={lang}
+                    extensionId={checkoutExtensionId}
+                    isOfferSaved={isOfferSaved && Boolean(editingDiscountId)}
+                    hasUnsavedChanges={isSaveBarOpen}
+                    offerEnabled={offerStatusMode !== "test"}
+                    checkoutProfiles={loaderData?.checkoutProfiles || []}
+                    shopDomain={shopInfo.myshopifyDomain}
                     selectedGiftProducts={(storeProducts || []).filter((p) => bxgyGetProductIds.includes(p.id))}
-                    onCopyToast={(msg) => shopify?.toast?.show(msg)}
+                    onCopyToast={(msg, opts) => shopify?.toast?.show(msg, opts)}
                   />
                 )}
               </div>
             </div>
 
             <PromoWidgetEditor
+              bxgyAutoAddGift={bxgyAutoAddGift}
+              bxgyBuyCollectionIds={bxgyBuyCollectionIds}
+              bxgyBuyProductIds={bxgyBuyProductIds}
+              bxgyBuyScope={bxgyBuyScope}
+              bxgyBuyType={bxgyBuyType}
+              bxgyBuyValue={bxgyBuyValue}
+              bxgyGetAmount={bxgyGetAmount}
+              bxgyGetDiscountType={bxgyGetDiscountType}
+              bxgyGetPercent={bxgyGetPercent}
+              bxgyGetProductIds={bxgyGetProductIds}
+              bxgyGetQty={bxgyGetQty}
+              bxgySameProductOnly={bxgySameProductOnly}
               code={code}
               combinedOptions={combinedOptions}
               combinedWidgetTitle={combinedWidgetTitle}

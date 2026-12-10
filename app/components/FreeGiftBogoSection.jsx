@@ -3089,11 +3089,67 @@ export function FreeGiftCheckoutCampaignUrlCard({
   );
 }
 
-export function FreeGiftCheckoutSidebar({ lang, selectedGiftProducts = [], onCopyToast }) {
+export function FreeGiftCheckoutSidebar({
+  lang,
+  extensionId = "77906",
+  isOfferSaved = false,
+  hasUnsavedChanges = false,
+  offerEnabled = true,
+  checkoutProfiles = [],
+  shopDomain = "",
+  selectedGiftProducts = [],
+  onCopyToast,
+}) {
   const isEn = lang === "en";
-  const [showHelpNote, setShowHelpNote] = useState(false);
-  const extensionId = "77906";
+  const [showHowToModal, setShowHowToModal] = useState(false);
+  const [showProfileModal, setShowProfileModal] = useState(false);
+  const [selectedProfileId, setSelectedProfileId] = useState(() => {
+    const live = (checkoutProfiles || []).find((p) => p.isPublished);
+    return live?.numericId || checkoutProfiles?.[0]?.numericId || "";
+  });
   const firstGift = selectedGiftProducts[0] || null;
+  const canOpenCheckoutEditor = Boolean(isOfferSaved && !hasUnsavedChanges);
+  const effectiveProfileId =
+    selectedProfileId ||
+    checkoutProfiles?.find((p) => p.isPublished)?.numericId ||
+    checkoutProfiles?.[0]?.numericId ||
+    "";
+
+  const copyExtId = () => {
+    try {
+      navigator.clipboard?.writeText(String(extensionId || ""));
+    } catch (e) { }
+  };
+
+  const handleOpenProfileSelector = () => {
+    copyExtId();
+    if (!canOpenCheckoutEditor) {
+      onCopyToast?.(
+        isEn
+          ? `ID ${extensionId} copied — click Save on your offer first before opening Checkout Editor!`
+          : `ID ${extensionId} disalin — klik Save pada offer dulu sebelum membuka editor checkout!`,
+        { isError: true },
+      );
+      return;
+    }
+    onCopyToast?.(
+      isEn
+        ? `Checkout Extension ID ${extensionId} copied! Select a checkout profile to open Editor.`
+        : `ID ${extensionId} disalin! Pilih profil checkout untuk membuka Editor.`,
+    );
+    setShowProfileModal(true);
+  };
+
+  const handleLaunchCheckoutEditor = () => {
+    const domain = shopDomain || "admin.shopify.com";
+    const editorUrl = effectiveProfileId
+      ? `https://${domain}/admin/settings/checkout/editor/profiles/${effectiveProfileId}`
+      : `https://${domain}/admin/settings/checkout`;
+    if (typeof window !== "undefined") {
+      window.open(editorUrl, "_blank", "noopener,noreferrer");
+    }
+    setShowProfileModal(false);
+  };
 
   return (
     <div style={{ width: "360px", flexShrink: 0, position: "sticky", top: "20px", display: "flex", flexDirection: "column", gap: "16px" }}>
@@ -3178,7 +3234,7 @@ export function FreeGiftCheckoutSidebar({ lang, selectedGiftProducts = [], onCop
           </div>
           <button
             type="button"
-            onClick={() => setShowHelpNote(!showHelpNote)}
+            onClick={() => setShowHowToModal(true)}
             style={{
               background: "transparent",
               border: "none",
@@ -3197,18 +3253,10 @@ export function FreeGiftCheckoutSidebar({ lang, selectedGiftProducts = [], onCop
           </button>
         </div>
 
-        {showHelpNote && (
-          <div style={{ background: "#eff6ff", border: "1px solid #bfdbfe", borderRadius: "8px", padding: "8px 10px", fontSize: "11.5px", color: "#1e40af", marginBottom: "10px", lineHeight: "1.4" }}>
-            {isEn
-              ? "Copy the Checkout Extension ID below and paste it inside Shopify Settings → Checkout → Customize → Add app block."
-              : "Salin Checkout Extension ID di bawah lalu tempelkan pada Shopify Settings → Checkout → Customize → Tambah app block."}
-          </div>
-        )}
-
         <label style={{ display: "block", fontSize: "12px", fontWeight: 500, color: "#374151", marginBottom: "5px" }}>
           {isEn ? "Checkout extension ID" : "ID ekstensi checkout"}
         </label>
-        <div style={{ display: "flex", alignItems: "stretch", marginBottom: "12px" }}>
+        <div style={{ display: "flex", alignItems: "stretch", marginBottom: "10px" }}>
           <input
             type="text"
             readOnly
@@ -3221,6 +3269,8 @@ export function FreeGiftCheckoutSidebar({ lang, selectedGiftProducts = [], onCop
               border: "1px solid #9ca3af",
               borderRight: "none",
               fontSize: "13px",
+              fontWeight: 600,
+              fontFamily: "monospace",
               color: "#111827",
               background: "#ffffff",
               boxSizing: "border-box",
@@ -3229,7 +3279,7 @@ export function FreeGiftCheckoutSidebar({ lang, selectedGiftProducts = [], onCop
           <button
             type="button"
             onClick={() => {
-              navigator.clipboard?.writeText(extensionId);
+              copyExtId();
               onCopyToast?.(isEn ? `Checkout Extension ID ${extensionId} copied!` : `ID ${extensionId} disalin!`);
             }}
             style={{
@@ -3252,16 +3302,25 @@ export function FreeGiftCheckoutSidebar({ lang, selectedGiftProducts = [], onCop
           </button>
         </div>
 
+        {!canOpenCheckoutEditor && (
+          <div style={{ background: "#fffbeb", border: "1px solid #fde68a", borderRadius: "8px", padding: "8px 10px", fontSize: "11.5px", color: "#92400e", marginBottom: "10px", lineHeight: "1.4" }}>
+            {isEn
+              ? "Save your offer first. If there are unsaved changes, the button below will not open the checkout editor."
+              : "Simpan offer dulu dengan tombol Save. Jika masih ada perubahan yang belum disimpan, tombol berikut tidak akan membuka editor."}
+          </div>
+        )}
+
+        {canOpenCheckoutEditor && !offerEnabled && (
+          <div style={{ background: "#fef2f2", border: "1px solid #fecaca", borderRadius: "8px", padding: "8px 10px", fontSize: "11.5px", color: "#991b1b", marginBottom: "10px", lineHeight: "1.4" }}>
+            {isEn
+              ? "Offer is in Test/Disabled mode. Enable/Go live so customers see this gift at checkout."
+              : "Offer sedang dalam mode Test/Nonaktif. Pastikan statusnya Live/Enable agar hadiah tampil di checkout."}
+          </div>
+        )}
+
         <button
           type="button"
-          onClick={() => {
-            navigator.clipboard?.writeText(extensionId);
-            onCopyToast?.(
-              isEn
-                ? `Copied ID ${extensionId}! Paste it in your Shopify Checkout editor.`
-                : `ID ${extensionId} disalin! Tempelkan di editor Checkout Shopify.`
-            );
-          }}
+          onClick={handleOpenProfileSelector}
           style={{
             display: "inline-flex",
             alignItems: "center",
@@ -3269,7 +3328,9 @@ export function FreeGiftCheckoutSidebar({ lang, selectedGiftProducts = [], onCop
             padding: "8px 14px",
             borderRadius: "8px",
             border: "none",
-            background: "linear-gradient(180deg, #3a3a3a 0%, #1f1f1f 100%)",
+            background: canOpenCheckoutEditor
+              ? "linear-gradient(180deg, #3a3a3a 0%, #1f1f1f 100%)"
+              : "#6b7280",
             color: "#ffffff",
             fontSize: "12.5px",
             fontWeight: 600,
@@ -3278,9 +3339,298 @@ export function FreeGiftCheckoutSidebar({ lang, selectedGiftProducts = [], onCop
           }}
         >
           <span>🛒</span>
-          <span>{isEn ? "Copy ID & select checkout" : "Salin ID & buka checkout"}</span>
+          <span>{isEn ? "Copy ID & select checkout" : "Salin ID & pilih checkout"}</span>
         </button>
       </div>
+
+      {/* Modal 1: How to enable (6-step Visual Guide) */}
+      {showHowToModal && (
+        <div
+          onClick={() => setShowHowToModal(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: "20px",
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "#ffffff",
+              borderRadius: "14px",
+              width: "100%",
+              maxWidth: "560px",
+              maxHeight: "88vh",
+              overflowY: "auto",
+              padding: "22px 24px",
+              boxShadow: "0 20px 40px rgba(0,0,0,0.22)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px" }}>
+              <div style={{ fontSize: "16px", fontWeight: 700, color: "#111827" }}>
+                {isEn ? "How to enable Free Gift block on Checkout" : "Cara Memasang Blok Free Gift di Checkout"}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowHowToModal(false)}
+                style={{ border: "none", background: "transparent", fontSize: "18px", color: "#6b7280", cursor: "pointer" }}
+              >
+                ×
+              </button>
+            </div>
+            <div style={{ fontSize: "12.5px", color: "#4b5563", marginBottom: "14px", lineHeight: "1.5" }}>
+              {isEn
+                ? "The Free Gift checkout block adds free gifts directly during Shopify Checkout (Shopify Plus). Gifts won't appear on product or cart pages. Without this ID in the block settings, no gift will appear."
+                : "Blok Free Gift menambahkan hadiah gratis langsung di halaman checkout Shopify (Shopify Plus). Hadiah tidak muncul di halaman produk atau keranjang. Tanpa ID ini di pengaturan blok, hadiah tidak akan muncul walau offer sudah aktif."}
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "10px" }}>
+              {[
+                {
+                  num: "1",
+                  title: isEn ? "Open Enable on checkout" : "Buka bagian Enable on checkout",
+                  desc: isEn
+                    ? "Configure your gift rules on the left, then look at Enable on checkout on the right."
+                    : "Atur syarat & produk hadiah di kiri, lalu lihat panel Enable on checkout di kanan.",
+                },
+                {
+                  num: "2",
+                  title: isEn ? "Save the offer first" : "Simpan offer dulu dengan Save",
+                  desc: isEn
+                    ? "Click Save in the top bar. If there are unsaved changes, the editor button will stay blocked."
+                    : "Klik Save di bar atas. Kalau masih ada perubahan yang belum disimpan, tombol berikutnya tidak akan membuka editor.",
+                },
+                {
+                  num: "3",
+                  title: isEn ? "Click Copy ID & select checkout" : "Klik Copy ID & select checkout",
+                  desc: isEn
+                    ? `Your Checkout extension ID (${extensionId}) will be copied to clipboard automatically.`
+                    : `ID di kolom Checkout extension ID (${extensionId}) akan otomatis tersalin.`,
+                },
+                {
+                  num: "4",
+                  title: isEn ? "Pick Live or Draft checkout → Open Editor" : "Pilih profil Live atau Draft → klik Open Editor",
+                  desc: isEn
+                    ? "Select your target checkout profile and open Shopify Checkout Editor in a new tab."
+                    : "Pilih profil checkout Live atau Draft, lalu klik Open Editor untuk membuka editor checkout di tab baru.",
+                },
+                {
+                  num: "5",
+                  title: isEn ? "Add Free Gift block & paste ID" : "Tab Apps → cari Free Gift & tempel ID",
+                  desc: isEn
+                    ? `Open the Apps tab in Checkout Editor, add "Free Gift", and paste ID ${extensionId} into block settings.`
+                    : `Di tab Apps pada editor checkout, cari blok "Free Gift", tambahkan, lalu tempel ID ${extensionId} di pengaturan blok.`,
+                },
+                {
+                  num: "6",
+                  title: isEn ? "Arrange & Save in Checkout Editor" : "Atur urutan & klik Save di editor checkout",
+                  desc: isEn
+                    ? "Adjust placement from the Sections tab if needed, click Save, and ensure the offer stays Enabled/Live."
+                    : "Atur posisi blok di tab Sections bila perlu, klik Save di editor checkout, dan pastikan status offer tetap Enable.",
+                },
+              ].map((step) => (
+                <div
+                  key={step.num}
+                  style={{
+                    display: "flex",
+                    gap: "12px",
+                    alignItems: "flex-start",
+                    padding: "10px 12px",
+                    borderRadius: "10px",
+                    border: "1px solid #e5e7eb",
+                    background: "#f9fafb",
+                  }}
+                >
+                  <div
+                    style={{
+                      width: "24px",
+                      height: "24px",
+                      borderRadius: "50%",
+                      background: "#111827",
+                      color: "#ffffff",
+                      fontSize: "12px",
+                      fontWeight: 700,
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "center",
+                      flexShrink: 0,
+                    }}
+                  >
+                    {step.num}
+                  </div>
+                  <div>
+                    <div style={{ fontSize: "13px", fontWeight: 700, color: "#111827", marginBottom: "2px" }}>
+                      {step.title}
+                    </div>
+                    <div style={{ fontSize: "12px", color: "#4b5563", lineHeight: "1.45" }}>
+                      {step.desc}
+                    </div>
+                  </div>
+                </div>
+              ))}
+            </div>
+
+            <div style={{ marginTop: "16px", display: "flex", justifyContent: "flex-end" }}>
+              <button
+                type="button"
+                onClick={() => setShowHowToModal(false)}
+                style={{
+                  background: "#111827",
+                  color: "#ffffff",
+                  border: "none",
+                  borderRadius: "8px",
+                  padding: "8px 16px",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  cursor: "pointer",
+                }}
+              >
+                {isEn ? "Got it" : "Mengerti"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
+
+      {/* Modal 2: Select Checkout Profile (Live / Draft) & Open Editor */}
+      {showProfileModal && (
+        <div
+          onClick={() => setShowProfileModal(false)}
+          style={{
+            position: "fixed",
+            inset: 0,
+            background: "rgba(15, 23, 42, 0.55)",
+            display: "flex",
+            alignItems: "center",
+            justifyContent: "center",
+            zIndex: 9999,
+            padding: "20px",
+          }}
+        >
+          <div
+            onClick={(e) => e.stopPropagation()}
+            style={{
+              background: "#ffffff",
+              borderRadius: "14px",
+              width: "100%",
+              maxWidth: "460px",
+              padding: "20px 22px",
+              boxShadow: "0 20px 40px rgba(0,0,0,0.22)",
+            }}
+          >
+            <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "6px" }}>
+              <div style={{ fontSize: "15.5px", fontWeight: 700, color: "#111827" }}>
+                {isEn ? "Select checkout profile" : "Pilih profil checkout"}
+              </div>
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(false)}
+                style={{ border: "none", background: "transparent", fontSize: "18px", color: "#6b7280", cursor: "pointer" }}
+              >
+                ×
+              </button>
+            </div>
+
+            <div style={{ fontSize: "12px", color: "#4b5563", marginBottom: "14px", lineHeight: "1.45" }}>
+              {isEn
+                ? `ID ${extensionId} has been copied. Choose a Live or Draft checkout profile, open the editor, then add the "Free Gift" app block and paste ID ${extensionId}.`
+                : `ID ${extensionId} sudah tersalin. Pilih profil checkout Live atau Draft, lalu buka Editor, tambahkan app block "Free Gift", dan tempel ID ${extensionId}.`}
+            </div>
+
+            <div style={{ display: "flex", flexDirection: "column", gap: "8px", marginBottom: "16px", maxHeight: "240px", overflowY: "auto" }}>
+              {(checkoutProfiles && checkoutProfiles.length > 0
+                ? checkoutProfiles
+                : [{ numericId: "", name: isEn ? "Default Store Checkout" : "Checkout Utama Toko", isPublished: true }]
+              ).map((prof, idx) => {
+                const profKey = prof.numericId || `default-${idx}`;
+                const isSelected = (effectiveProfileId || `default-0`) === profKey || (!effectiveProfileId && idx === 0);
+                return (
+                  <label
+                    key={profKey}
+                    onClick={() => setSelectedProfileId(prof.numericId || "")}
+                    style={{
+                      display: "flex",
+                      alignItems: "center",
+                      justifyContent: "space-between",
+                      gap: "10px",
+                      padding: "10px 12px",
+                      borderRadius: "8px",
+                      border: isSelected ? "2px solid #111827" : "1px solid #d1d5db",
+                      background: isSelected ? "#f9fafb" : "#ffffff",
+                      cursor: "pointer",
+                    }}
+                  >
+                    <div style={{ display: "flex", alignItems: "center", gap: "10px", minWidth: 0 }}>
+                      <input
+                        type="radio"
+                        checked={isSelected}
+                        onChange={() => setSelectedProfileId(prof.numericId || "")}
+                        style={{ accentColor: "#111827", margin: 0 }}
+                      />
+                      <span style={{ fontSize: "13px", fontWeight: 600, color: "#111827", overflow: "hidden", textOverflow: "ellipsis", whiteSpace: "nowrap" }}>
+                        {prof.name}
+                      </span>
+                    </div>
+                    <span
+                      style={{
+                        fontSize: "11px",
+                        fontWeight: 700,
+                        padding: "2px 8px",
+                        borderRadius: "999px",
+                        background: prof.isPublished ? "#dcfce7" : "#f3f4f6",
+                        color: prof.isPublished ? "#166534" : "#374151",
+                        flexShrink: 0,
+                      }}
+                    >
+                      {prof.isPublished ? "Live" : "Draft"}
+                    </span>
+                  </label>
+                );
+              })}
+            </div>
+
+            <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+              <button
+                type="button"
+                onClick={() => setShowProfileModal(false)}
+                style={{
+                  background: "#ffffff",
+                  border: "1px solid #d1d5db",
+                  borderRadius: "8px",
+                  padding: "8px 14px",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  color: "#374151",
+                  cursor: "pointer",
+                }}
+              >
+                {isEn ? "Cancel" : "Batal"}
+              </button>
+              <button
+                type="button"
+                onClick={handleLaunchCheckoutEditor}
+                style={{
+                  background: "#111827",
+                  border: "none",
+                  borderRadius: "8px",
+                  padding: "8px 16px",
+                  fontSize: "12.5px",
+                  fontWeight: 600,
+                  color: "#ffffff",
+                  cursor: "pointer",
+                }}
+              >
+                {isEn ? "Open Editor ↗" : "Buka Editor ↗"}
+              </button>
+            </div>
+          </div>
+        </div>
+      )}
     </div>
   );
 }

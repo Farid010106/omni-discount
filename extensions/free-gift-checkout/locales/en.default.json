@@ -1,0 +1,9 @@
+{
+  "addingFreeGift": "Adding free gift...",
+  "freeGiftAdded": "Free gift added to your order",
+  "claimFreeGift": "Claim free gift",
+  "missingExtensionIdTitle": "Free Gift — Setup required",
+  "missingExtensionIdBody": "Paste your Checkout extension ID from OmniPromo in this block's settings to activate your free gift.",
+  "offerNotFoundTitle": "Free Gift offer not active",
+  "offerNotFoundBody": "Save and enable this offer in OmniPromo so checkout can resolve Checkout extension ID {{id}}."
+}

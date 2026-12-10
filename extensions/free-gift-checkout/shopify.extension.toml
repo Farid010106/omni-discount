@@ -1,0 +1,34 @@
+# Learn more about configuring your checkout UI extension:
+# https://shopify.dev/docs/api/checkout-ui-extensions/latest/configuration
+
+# The version of APIs your extension will receive. Learn more:
+# https://shopify.dev/docs/api/usage/versioning
+api_version = "2026-10"
+
+[[extensions]]
+name = "Free Gift"
+handle = "free-gift-checkout"
+type = "ui_extension"
+uid = "33b50f2c-1f71-c832-e6a9-0afd922e1e80f62109f2"
+
+# Controls where in Shopify your extension will be injected,
+# and the file that contains your extension’s source code. Learn more:
+# https://shopify.dev/docs/api/checkout-ui-extensions/latest/targets
+
+[[extensions.targeting]]
+module = "./src/Checkout.jsx"
+target = "purchase.checkout.block.render"
+
+[extensions.capabilities]
+api_access = true
+
+[[extensions.metafields]]
+namespace = "$app"
+key = "checkout_gifts"
+
+[extensions.settings]
+[[extensions.settings.fields]]
+key = "checkout_extension_id"
+type = "single_line_text_field"
+name = "Checkout extension ID"
+description = "Paste the Checkout extension ID from your Free gift on checkout offer in OmniPromo."

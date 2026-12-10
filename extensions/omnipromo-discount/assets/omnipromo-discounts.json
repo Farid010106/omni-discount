@@ -1,57 +1,9 @@
 {
-  "8569493291180": {
-    "percent": 100,
-    "title": "Free Gift - Jordy Tote Bag 02 R",
-    "promoType": "order",
-    "minRequirement": "1 item",
-    "handle": "jordy-tote-bag-02-r",
-    "productTitle": "Jordy Tote Bag 02 R",
-    "discounts": [
-      {
-        "percent": 100,
-        "title": "Free Gift - Jordy Tote Bag 02 R",
-        "promoType": "order",
-        "minRequirement": "1 item"
-      }
-    ]
-  },
-  "8569466519724": {
-    "percent": 50,
-    "title": "Buy X Get Y 50% OFF - Luggage + Backpack",
-    "promoType": "order",
-    "minRequirement": "1 item",
-    "handle": "diddle-4-0-backpack-02",
-    "productTitle": "Diddle 4.0 Backpack 02",
-    "discounts": [
-      {
-        "percent": 50,
-        "title": "Buy X Get Y 50% OFF - Luggage + Backpack",
-        "promoType": "order",
-        "minRequirement": "1 item"
-      }
-    ]
-  },
-  "8569469763756": {
-    "percent": 50,
-    "title": "Buy X Get Y 50% OFF - Luggage + Backpack",
-    "promoType": "order",
-    "minRequirement": "1 item",
-    "handle": "yoodle-4-0-backpack",
-    "productTitle": "Yoodle 4.0 Backpack",
-    "discounts": [
-      {
-        "percent": 50,
-        "title": "Buy X Get Y 50% OFF - Luggage + Backpack",
-        "promoType": "order",
-        "minRequirement": "1 item"
-      }
-    ]
-  },
   "_global": {
     "hasGlobalDiscount": true,
-    "percent": 70,
-    "title": "Flash Sale 70% OFF Storewide",
-    "promoType": "order",
-    "minRequirement": ""
+    "percent": 30,
+    "title": "Tiered Multi-Buy Savings 30% OFF",
+    "promoType": "tiered",
+    "minRequirement": "2 item"
   }
 }

@@ -79,9 +79,11 @@ export function formatDiscountDisplayValues(disc, node, isBxgyNode, rawTitle) {
   let promoType = "Order discount";
   const lowerRaw = (rawTitle || "").toLowerCase();
   if (isBxgyNode) {
+    const bxgyPctVal = Math.round((disc.customerGets?.value?.effect?.percentage ?? 1) * 100);
+    const hasBxgyAmount = Boolean(disc.customerGets?.value?.effect?.amount?.amount);
     if (lowerRaw.includes("checkout")) promoType = "Free gift on Checkout";
     else if (lowerRaw.includes("bogo") || lowerRaw.includes("buy 1 get 1")) promoType = "BOGO";
-    else if (lowerRaw.includes("buy x get y") || lowerRaw.includes("get y")) promoType = "Buy X Get Y";
+    else if (lowerRaw.includes("buy x get y") || lowerRaw.includes("get y") || (!lowerRaw.includes("gift") && (hasBxgyAmount || bxgyPctVal < 100))) promoType = "Buy X Get Y";
     else promoType = "Free gift";
   } else if (lowerRaw.includes("tiered") || lowerRaw.includes("beli banyak") || lowerRaw.includes("quantity break")) {
     promoType = "Tiered Discount";
@@ -98,6 +100,42 @@ export function formatDiscountDisplayValues(disc, node, isBxgyNode, rawTitle) {
   }
 
   return { valueText, discountType, targetProducts, isAllItems, promoType };
+}
+
+/**
+ * Comparator for sorting discount items by Name, Discount type, or Last edited date.
+ */
+export function compareDiscounts(a, b, sortBy = "last_edited", sortOrder = "desc") {
+  const dir = sortOrder === "asc" ? 1 : -1;
+  if (sortBy === "name") {
+    const nameA = (a.cleanTitle || a.title || a.code || "").toLowerCase();
+    const nameB = (b.cleanTitle || b.title || b.code || "").toLowerCase();
+    const cmp = nameA.localeCompare(nameB);
+    if (cmp !== 0) return cmp * dir;
+  } else if (sortBy === "type") {
+    const typeA = (a.promoType || "").toLowerCase();
+    const typeB = (b.promoType || "").toLowerCase();
+    const cmp = typeA.localeCompare(typeB);
+    if (cmp !== 0) return cmp * dir;
+  }
+
+  const parseDate = (item) => {
+    if (item.createdAtRaw) return new Date(item.createdAtRaw).getTime();
+    if (item.startsAtRaw) return new Date(item.startsAtRaw).getTime();
+    for (const raw of [item.createdAt, item.startsAt]) {
+      if (raw && raw !== "-") {
+        const parts = raw.split("/");
+        if (parts.length === 3) return new Date(`${parts[2]}-${parts[1]}-${parts[0]}`).getTime();
+      }
+    }
+    return 0;
+  };
+  const timeA = parseDate(a);
+  const timeB = parseDate(b);
+  if (timeA !== timeB) return (timeA - timeB) * dir;
+  const idA = parseInt((a.id || "").split("/").pop() || "0", 10);
+  const idB = parseInt((b.id || "").split("/").pop() || "0", 10);
+  return (idA - idB) * dir;
 }
 
 // Internationalization (i18n) dictionary supporting formal English (default) and Indonesian

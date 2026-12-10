@@ -1,0 +1,9 @@
+{
+  "addingFreeGift": "Ajout du cadeau gratuit...",
+  "freeGiftAdded": "Cadeau gratuit ajouté à votre commande",
+  "claimFreeGift": "Réclamer le cadeau gratuit",
+  "missingExtensionIdTitle": "Cadeau gratuit — Configuration requise",
+  "missingExtensionIdBody": "Collez votre ID d'extension de paiement OmniPromo dans les paramètres de ce bloc pour activer votre cadeau gratuit.",
+  "offerNotFoundTitle": "Offre de cadeau gratuit inactive",
+  "offerNotFoundBody": "Enregistrez et activez cette offre dans OmniPromo pour utiliser l'ID d'extension {{id}}."
+}

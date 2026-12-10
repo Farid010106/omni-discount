@@ -1,4 +1,4 @@
-import { stripPromoChannelPrefix } from "./promoHelpers";
+import { stripPromoChannelPrefix } from "./promoHelpers.js";
 
 // Helper to automatically sync discount percentage, min requirement, promo type, and title to product metafields
 export async function syncProductDiscountMetafield(admin, productGids, percent, minSpendStr, promoType, promoTitle, milestonesJson) {
@@ -257,6 +257,10 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
 
     const query = `#graphql
       query GetActiveDiscountsForStorefront {
+        shop {
+          id
+          currencyCode
+        }
         automaticDiscountNodes(first: 50, reverse: true) {
           nodes {
             id
@@ -264,6 +268,15 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
               value
             }
             channelMeta: metafield(namespace: "custom", key: "channel") {
+              value
+            }
+            giftAddMeta: metafield(namespace: "custom", key: "gift_add_method") {
+              value
+            }
+            checkoutExtMeta: metafield(namespace: "custom", key: "checkout_extension_id") {
+              value
+            }
+            promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
               value
             }
             automaticDiscount {
@@ -366,12 +379,96 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
             }
           }
         }
+        codeDiscountNodes(first: 50, reverse: true) {
+          nodes {
+            id
+            metafield(namespace: "custom", key: "discount_mode") {
+              value
+            }
+            giftAddMeta: metafield(namespace: "custom", key: "gift_add_method") {
+              value
+            }
+            checkoutExtMeta: metafield(namespace: "custom", key: "checkout_extension_id") {
+              value
+            }
+            promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
+              value
+            }
+            codeDiscount {
+              __typename
+              ... on DiscountCodeBxgy {
+                title
+                status
+                codes(first: 1) {
+                  nodes {
+                    code
+                  }
+                }
+                customerBuys {
+                  value {
+                    ... on DiscountQuantity {
+                      quantity
+                    }
+                    ... on DiscountPurchaseAmount {
+                      amount
+                    }
+                  }
+                  items {
+                    ... on DiscountProducts {
+                      products(first: 50) {
+                        nodes {
+                          id
+                          title
+                          handle
+                        }
+                      }
+                    }
+                  }
+                }
+                customerGets {
+                  value {
+                    ... on DiscountOnQuantity {
+                      quantity {
+                        quantity
+                      }
+                      effect {
+                        ... on DiscountPercentage {
+                          percentage
+                        }
+                        ... on DiscountAmount {
+                          amount {
+                            amount
+                          }
+                        }
+                      }
+                    }
+                  }
+                  items {
+                    ... on DiscountProducts {
+                      products(first: 10) {
+                        nodes {
+                          id
+                          title
+                          handle
+                        }
+                      }
+                    }
+                  }
+                }
+              }
+            }
+          }
+        }
       }
     `;
 
     const res = await admin.graphql(query);
     const json = await res.json();
+    const shopId = json.data?.shop?.id || cachedGlobalShopId;
+    if (shopId) cachedGlobalShopId = shopId;
+    const shopCurrency = json.data?.shop?.currencyCode || "IDR";
     const discounts = json.data?.automaticDiscountNodes?.nodes || [];
+    const codeDiscounts = json.data?.codeDiscountNodes?.nodes || [];
 
     if (optimisticDiscount && optimisticDiscount.id) {
       const exists = discounts.some((d) => d.id === optimisticDiscount.id);
@@ -384,6 +481,54 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
     const activeCombinedProductGids = new Set();
     const productDiscountMap = {};
     const globalDiscounts = [];
+    const globalFreeGifts = [];
+    const checkoutGiftOffers = [];
+    const storefrontFreeGiftCandidates = [];
+
+    const collectCheckoutGiftOffer = (node, bxgyObj, isCodeBased) => {
+      if (!bxgyObj) return;
+      const effectiveStatus = (statusOverride && statusOverride.id === node.id)
+        ? statusOverride.status
+        : bxgyObj.status;
+      if (effectiveStatus !== "ACTIVE") return;
+      const discountMode = (modeOverride && modeOverride.id === node.id)
+        ? modeOverride.mode
+        : (node.metafield?.value || "live");
+      if (discountMode === "test") return;
+
+      const cleanTitle = (bxgyObj.title || "").replace(/\[.*?\]\s*/g, "").replace(/ - American Tourister/g, "").trim();
+      const buyNodes = bxgyObj.customerBuys?.items?.products?.nodes || [];
+      const getNodes = bxgyObj.customerGets?.items?.products?.nodes || [];
+      const giftProd = getNodes[0];
+      if (!giftProd?.id) return;
+
+      const extensionId = String(
+        node.checkoutExtMeta?.value ||
+        String(node.id || "").split("/").pop().slice(-5)
+      ).trim();
+      if (!extensionId) return;
+
+      const buyAmt = bxgyObj.customerBuys?.value?.amount;
+      const buyQtyVal = bxgyObj.customerBuys?.value?.quantity;
+      const getQtyVal = bxgyObj.customerGets?.value?.quantity?.quantity || "1";
+      const promoCode = isCodeBased ? (bxgyObj.codes?.nodes?.[0]?.code || "") : "";
+
+      checkoutGiftOffers.push({
+        extensionId,
+        discountId: node.id,
+        title: cleanTitle,
+        code: promoCode,
+        buyType: buyAmt ? "amount" : "quantity",
+        buyValue: Number(buyAmt || buyQtyVal || 1),
+        currencyCode: shopCurrency,
+        buyProductIds: buyNodes.length >= 20 ? [] : buyNodes.map((n) => n.id),
+        getQty: Math.max(1, parseInt(getQtyVal, 10) || 1),
+        giftProductId: giftProd.id,
+        giftTitle: giftProd.title || cleanTitle,
+        giftHandle: giftProd.handle || "",
+        autoAddGift: node.giftAddMeta?.value !== "select",
+      });
+    };
 
     for (const node of discounts) {
       const auto = node.automaticDiscount;
@@ -408,6 +553,10 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
         percent = parseInt(auto.customerGets.value.amount.amount, 10);
       }
 
+      const isBxgy = auto.__typename === "DiscountAutomaticBxgy";
+      const buyNodes = auto.customerBuys?.items?.products?.nodes || [];
+      const buyQty = String(auto.customerBuys?.value?.quantity || "1");
+      const getQty = String(auto.customerGets?.value?.quantity?.quantity || "1");
       let minReq = "";
       if (auto.minimumRequirement?.greaterThanOrEqualToSubtotal) {
         const num = parseInt(auto.minimumRequirement.greaterThanOrEqualToSubtotal.amount);
@@ -416,16 +565,56 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
         minReq = auto.minimumRequirement.greaterThanOrEqualToQuantity + " item";
       } else if (auto.customerBuys?.value?.amount) {
         const num = parseFloat(auto.customerBuys.value.amount);
-        minReq = "$" + num.toLocaleString("en-US");
+        minReq = "Rp " + num.toLocaleString("id-ID");
       } else if (auto.customerBuys?.value?.quantity) {
-        minReq = auto.customerBuys.value.quantity + " item";
+        const buyProds = buyNodes.map((n) => n.title).filter(Boolean);
+        minReq = buyProds.length > 0 && buyProds.length <= 2
+          ? `Beli ${buyQty}x ${buyProds.join(" / ")}`
+          : `Beli ${buyQty} produk syarat`;
       }
 
       const title = auto.title.replace(/\[.*?\]\s*/g, "").replace(/ - American Tourister/g, "").trim();
 
-      let promoType = "order";
+      const products = auto.customerGets?.items?.products?.nodes || [];
       const lowerTitle = title.toLowerCase();
-      if (lowerTitle.includes("tiered") || lowerTitle.includes("beli banyak") || auto.minimumRequirement?.greaterThanOrEqualToQuantity) {
+      const promoTemplateMetaVal = (node.promoTemplateMeta?.value || "").toLowerCase();
+      const isCheckoutGiftOnly =
+        isBxgy &&
+        (promoTemplateMetaVal === "free_gift_checkout" ||
+          (!promoTemplateMetaVal &&
+            (Boolean(node.checkoutExtMeta?.value) ||
+              lowerTitle.includes("checkout gift") ||
+              lowerTitle.includes("gift on checkout"))));
+
+      if (isCheckoutGiftOnly) {
+        collectCheckoutGiftOffer(node, auto, false);
+        continue;
+      }
+
+      const isSameProductBxgy =
+        isBxgy &&
+        buyNodes.length > 0 &&
+        products.length > 0 &&
+        buyNodes.length === products.length &&
+        buyNodes.every((b) => products.some((g) => g.id === b.id));
+
+      let promoType = "order";
+      if (isBxgy) {
+        if (promoTemplateMetaVal === "bogo" || promoTemplateMetaVal === "buy_x_get_y" || promoTemplateMetaVal === "free_gift") {
+          promoType = promoTemplateMetaVal;
+        } else if (lowerTitle.includes("bogo") || lowerTitle.includes("buy 1 get 1") || (isSameProductBxgy && !lowerTitle.includes("gift"))) {
+          promoType = "bogo";
+        } else if (
+          lowerTitle.includes("buy x get y") ||
+          /\bget\s+y\b/i.test(lowerTitle) ||
+          (percent > 0 && percent < 100) ||
+          (lowerTitle.includes("buy ") && lowerTitle.includes(" get ") && !lowerTitle.includes("gift") && !lowerTitle.includes("free"))
+        ) {
+          promoType = "buy_x_get_y";
+        } else {
+          promoType = "free_gift";
+        }
+      } else if (lowerTitle.includes("tiered") || lowerTitle.includes("beli banyak") || auto.minimumRequirement?.greaterThanOrEqualToQuantity) {
         promoType = "tiered";
       } else if (lowerTitle.includes("combined") || lowerTitle.includes("milestone")) {
         promoType = "combined";
@@ -434,7 +623,6 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
       }
 
       const isAllItems = auto.customerGets?.items?.allItems === true;
-      const products = auto.customerGets?.items?.products?.nodes || [];
 
       if (isAllItems) {
         globalDiscounts.push({
@@ -450,32 +638,218 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
           products.forEach((p) => activeCombinedProductGids.add(p.id));
         }
 
-        for (const p of products) {
-          const numericId = p.id.split("/").pop();
+        const isAmountBuy = Boolean(auto.customerBuys?.value?.amount);
+        const isAllBuyScope = buyNodes.length >= 20 || auto.customerBuys?.items?.allItems === true;
+        const bxgyMetaFields = isBxgy
+          ? {
+            buyType: isAmountBuy ? "amount" : "quantity",
+            buyAmount: isAmountBuy ? String(auto.customerBuys?.value?.amount || "") : "",
+            buyTitle: isAmountBuy || isAllBuyScope ? "" : (buyNodes[0]?.title || ""),
+            buyHandle: isAmountBuy || isAllBuyScope ? "" : (buyNodes[0]?.handle || ""),
+            buyProducts: isAmountBuy || isAllBuyScope ? [] : buyNodes.slice(0, 5).map((n) => ({ title: n.title, handle: n.handle })),
+            buyQty,
+            getTitle: products[0]?.title || "",
+            getHandle: products[0]?.handle || "",
+            getProducts: products.slice(0, 5).map((n) => ({ title: n.title, handle: n.handle })),
+            getQty,
+          }
+          : {};
+
+        const addEntryToMap = (prod, entry) => {
+          const numericId = prod.id.split("/").pop();
           if (!productDiscountMap[numericId]) {
             productDiscountMap[numericId] = {
-              percent,
-              title,
-              promoType,
-              minRequirement: minReq,
-              handle: p.handle,
-              productTitle: p.title,
+              percent: entry.percent,
+              title: entry.title,
+              promoType: entry.promoType,
+              minRequirement: entry.minRequirement,
+              handle: prod.handle,
+              productTitle: prod.title,
               discounts: [],
             };
           }
-          productDiscountMap[numericId].discounts.push({
+          productDiscountMap[numericId].discounts.push(entry);
+          if (entry.promoType === "tiered" || (productDiscountMap[numericId].promoType !== "tiered" && !["free_gift", "bogo", "buy_x_get_y"].includes(productDiscountMap[numericId].promoType))) {
+            productDiscountMap[numericId].percent = entry.percent;
+            productDiscountMap[numericId].title = entry.title;
+            productDiscountMap[numericId].promoType = entry.promoType;
+            productDiscountMap[numericId].minRequirement = entry.minRequirement;
+          }
+        };
+
+        for (const p of products) {
+          addEntryToMap(p, {
             percent,
             title,
             promoType,
             minRequirement: minReq,
+            role: isBxgy ? "get_y" : undefined,
+            ...bxgyMetaFields,
           });
-          if (promoType === "tiered" || productDiscountMap[numericId].promoType !== "tiered") {
-            productDiscountMap[numericId].percent = percent;
-            productDiscountMap[numericId].title = title;
-            productDiscountMap[numericId].promoType = promoType;
-            productDiscountMap[numericId].minRequirement = minReq;
+        }
+
+        if (isBxgy && (promoType === "free_gift" || promoType === "bogo" || promoType === "buy_x_get_y")) {
+          if ((promoType === "free_gift" || promoType === "bogo") && percent >= 100 && products[0]?.id) {
+            const giftAddMethod = (node.giftAddMeta?.value || "auto").toLowerCase();
+            if (giftAddMethod !== "manual" && giftAddMethod !== "claim") {
+              storefrontFreeGiftCandidates.push({
+                id: String(node.id || "").split("/").pop(),
+                title,
+                isBogo: promoType === "bogo",
+                buyType: isAmountBuy ? "amount" : "quantity",
+                buyAmount: isAmountBuy ? parseFloat(auto.customerBuys?.value?.amount || "0") : 0,
+                buyQty: parseInt(buyQty || "1", 10) || 1,
+                isAllBuyScope,
+                buyProductIds: isAllBuyScope ? [] : buyNodes.map((n) => String(n.id || "").split("/").pop()).filter(Boolean),
+                giftProductId: products[0].id,
+                giftNumericProductId: String(products[0].id || "").split("/").pop(),
+                giftTitle: products[0].title || title,
+                giftHandle: products[0].handle || "",
+                giftQty: parseInt(getQty || "1", 10) || 1,
+                minRequirement: minReq,
+              });
+            }
+          }
+          if (promoType === "free_gift" && isAllBuyScope) {
+            globalFreeGifts.push({
+              percent,
+              title,
+              promoType,
+              minRequirement: minReq,
+              role: "buy_x",
+              ...bxgyMetaFields,
+            });
+          } else {
+            const getIdSet = new Set(products.map((p) => p.id));
+            for (const bp of buyNodes) {
+              if (!getIdSet.has(bp.id)) {
+                addEntryToMap(bp, {
+                  percent,
+                  title,
+                  promoType,
+                  minRequirement: minReq,
+                  role: "buy_x",
+                  ...bxgyMetaFields,
+                });
+              }
+            }
           }
         }
+      }
+    }
+
+    // Collect Code-based BXGY Checkout Free Gift offers (never render on PDP/Cart)
+    for (const cNode of codeDiscounts) {
+      const cDisc = cNode.codeDiscount;
+      if (!cDisc || cDisc.__typename !== "DiscountCodeBxgy") continue;
+      const lowerCodeTitle = (cDisc.title || "").toLowerCase();
+      const cTemplateVal = (cNode.promoTemplateMeta?.value || "").toLowerCase();
+      if (
+        cTemplateVal === "free_gift_checkout" ||
+        Boolean(cNode.checkoutExtMeta?.value) ||
+        lowerCodeTitle.includes("checkout") ||
+        lowerCodeTitle.includes("gift on checkout")
+      ) {
+        collectCheckoutGiftOffer(cNode, cDisc, true);
+      }
+    }
+
+    // Sync Checkout Free Gift map ($app:checkout_gifts) and Storefront Auto-Add Gifts (omnipromo:storefront_free_gifts)
+    if (shopId) {
+      const checkoutGiftsMap = {};
+      const storefrontFreeGifts = [];
+      const giftProductGids = [
+        ...new Set([
+          ...checkoutGiftOffers.map((o) => o.giftProductId),
+          ...storefrontFreeGiftCandidates.map((o) => o.giftProductId),
+        ].filter(Boolean)),
+      ];
+      const giftProductMetaMap = {};
+      if (giftProductGids.length > 0) {
+        try {
+          const gpRes = await admin.graphql(
+            `#graphql
+            query GetCheckoutGiftProducts($ids: [ID!]!) {
+              nodes(ids: $ids) {
+                ... on Product {
+                  id
+                  title
+                  featuredImage { url }
+                  variants(first: 5) {
+                    nodes {
+                      id
+                      availableForSale
+                    }
+                  }
+                }
+              }
+            }`,
+            { variables: { ids: giftProductGids } }
+          );
+          const gpJson = await gpRes.json();
+          for (const gp of gpJson.data?.nodes || []) {
+            if (!gp?.id) continue;
+            const availVar = (gp.variants?.nodes || []).find((v) => v.availableForSale) || gp.variants?.nodes?.[0];
+            giftProductMetaMap[gp.id] = {
+              variantId: availVar?.id || "",
+              numericVariantId: String(availVar?.id || "").split("/").pop(),
+              imageUrl: gp.featuredImage?.url || "",
+              title: gp.title || "",
+            };
+          }
+        } catch (gpErr) {
+          console.warn("Failed resolving gift product variants:", gpErr.message);
+        }
+      }
+      for (const offer of checkoutGiftOffers) {
+        const resolved = giftProductMetaMap[offer.giftProductId] || {};
+        checkoutGiftsMap[offer.extensionId] = {
+          ...offer,
+          giftVariantId: resolved.variantId || "",
+          giftImageUrl: resolved.imageUrl || "",
+          giftTitle: resolved.title || offer.giftTitle,
+        };
+      }
+      for (const sf of storefrontFreeGiftCandidates) {
+        const resolved = giftProductMetaMap[sf.giftProductId] || {};
+        if (!resolved.numericVariantId) continue;
+        storefrontFreeGifts.push({
+          ...sf,
+          giftVariantId: resolved.numericVariantId,
+          giftTitle: resolved.title || sf.giftTitle,
+        });
+      }
+      try {
+        await admin.graphql(
+          `#graphql
+          mutation SyncShopCheckoutGifts($metafields: [MetafieldsSetInput!]!) {
+            metafieldsSet(metafields: $metafields) {
+              userErrors { field message }
+            }
+          }`,
+          {
+            variables: {
+              metafields: [
+                {
+                  ownerId: shopId,
+                  namespace: "$app",
+                  key: "checkout_gifts",
+                  type: "json",
+                  value: JSON.stringify(checkoutGiftsMap),
+                },
+                {
+                  ownerId: shopId,
+                  namespace: "omnipromo",
+                  key: "storefront_free_gifts",
+                  type: "json",
+                  value: JSON.stringify(storefrontFreeGifts),
+                },
+              ],
+            },
+          }
+        );
+      } catch (cgErr) {
+        console.warn("SyncShopCheckoutGifts error:", cgErr.message);
       }
     }
 
@@ -633,10 +1007,14 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
           // Reconcile metafields
           const specificData = productDiscountMap[numericId];
           if (specificData) {
+            const extraFreeGifts = globalFreeGifts.filter(
+              (gf) => gf.getHandle !== specificData.handle && !specificData.discounts.some((d) => d.title === gf.title)
+            );
+            const mergedDiscounts = [...specificData.discounts, ...extraFreeGifts];
             let resolvedType = specificData.promoType;
-            if (specificData.discounts.some((d) => d.promoType === "tiered")) {
+            if (mergedDiscounts.some((d) => d.promoType === "tiered")) {
               resolvedType = "tiered";
-            } else if (specificData.discounts.some((d) => d.promoType === "combined")) {
+            } else if (mergedDiscounts.some((d) => d.promoType === "combined")) {
               resolvedType = "combined";
             }
             metafieldsToSet.push(
@@ -645,16 +1023,27 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
               { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: resolvedType },
               { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: specificData.title },
               { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
-              { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(specificData.discounts) }
+              { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(mergedDiscounts) }
             );
           } else if (primaryGlobal) {
+            const mergedGlobalList = [...globalDiscounts, ...globalFreeGifts];
             metafieldsToSet.push(
               { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(primaryGlobal.percent) },
               { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: primaryGlobal.minRequirement || "Tanpa minimal" },
               { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: primaryGlobal.promoType || "order" },
               { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: primaryGlobal.title },
               { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
-              { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(globalDiscounts) }
+              { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(mergedGlobalList) }
+            );
+          } else if (globalFreeGifts.length > 0) {
+            const primaryFreeGift = globalFreeGifts[0];
+            metafieldsToSet.push(
+              { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(primaryFreeGift.percent) },
+              { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: primaryFreeGift.minRequirement || "Tanpa minimal" },
+              { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: "free_gift" },
+              { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: primaryFreeGift.title },
+              { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
+              { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(globalFreeGifts) }
             );
           } else {
             // No discounts active
@@ -724,5 +1113,84 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
     })();
   } catch (syncErr) {
     console.error("syncAllDiscountsToStorefront error:", syncErr);
+  }
+}
+
+/**
+ * Generates unique redeem codes and persists them to a Shopify Code Discount
+ * via Shopify Admin GraphQL `discountRedeemCodeBulkAdd` in 250-code chunks.
+ */
+export async function bulkAddShopifyRedeemCodes(admin, formData) {
+  const discountId = formData.get("discountId")?.toString()?.trim() || "";
+  if (!discountId || !discountId.startsWith("gid://shopify/DiscountCodeNode/")) {
+    return { error: "Pilih dulu target Discount Code yang aktif pada kolom Discount!" };
+  }
+  const count = Math.max(1, Math.min(parseInt(formData.get("count")?.toString() || "10", 10) || 10, 1000));
+  const prefix = formData.get("prefix")?.toString().trim().toUpperCase() || "";
+  const suffix = formData.get("suffix")?.toString().trim().toUpperCase() || "";
+  const length = Math.max(parseInt(formData.get("length")?.toString() || "8", 10) || 8, 4);
+  const charsetName = formData.get("charset")?.toString() || "Alphanumeric (A-Z, 0-9)";
+  const discountTitle = formData.get("discountTitle")?.toString() || "Promo Campaign";
+
+  let characters = "ABCDEFGHJKLMNPQRSTUVWXYZ23456789";
+  if (charsetName.includes("Alphabetical")) characters = "ABCDEFGHJKLMNPQRSTUVWXYZ";
+  else if (charsetName.includes("Numeric")) characters = "0123456789";
+
+  const codeSet = new Set();
+  let guard = 0;
+  while (codeSet.size < count && guard < count * 10) {
+    guard++;
+    let randPart = "";
+    for (let j = 0; j < length; j++) {
+      randPart += characters.charAt(Math.floor(Math.random() * characters.length));
+    }
+    codeSet.add(`${prefix}${randPart}${suffix}`);
+  }
+  const generatedCodes = [...codeSet];
+
+  try {
+    const bulkCreationIds = [];
+    for (let i = 0; i < generatedCodes.length; i += 250) {
+      const chunk = generatedCodes.slice(i, i + 250).map((c) => ({ code: c }));
+      const bulkRes = await admin.graphql(
+        `#graphql
+        mutation BulkAddRedeemCodes($discountId: ID!, $codes: [DiscountRedeemCodeInput!]!) {
+          discountRedeemCodeBulkAdd(discountId: $discountId, codes: $codes) {
+            bulkCreation {
+              id
+              done
+              codesCount
+              importedCount
+              failedCount
+            }
+            userErrors {
+              field
+              message
+              code
+            }
+          }
+        }`,
+        { variables: { discountId, codes: chunk } }
+      );
+      const bulkJson = await bulkRes.json();
+      const uErrs = bulkJson.errors || bulkJson.data?.discountRedeemCodeBulkAdd?.userErrors || [];
+      if (uErrs.length > 0) {
+        return { error: "Gagal menyimpan kode ke Shopify: " + uErrs[0].message };
+      }
+      const jobId = bulkJson.data?.discountRedeemCodeBulkAdd?.bulkCreation?.id;
+      if (jobId) bulkCreationIds.push(jobId);
+    }
+
+    return {
+      success: true,
+      actionType: "GENERATE_BULK_CODES",
+      discountId,
+      discountTitle,
+      count: generatedCodes.length,
+      codes: generatedCodes,
+      bulkCreationIds,
+    };
+  } catch (bulkErr) {
+    return { error: "Gagal memanggil API Bulk Codes Shopify: " + bulkErr.message };
   }
 }

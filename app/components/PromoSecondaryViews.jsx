@@ -1069,7 +1069,7 @@ export function PromoSecondaryViews(props) {
                                       whiteSpace: "nowrap",
                                     }}
                                   >
-                                    {t2.statusAutomatic}
+                                    {t.statusAutomatic || "Automatic"}
                                   </span>
                                 ) : (
                                   <span
@@ -1155,7 +1155,7 @@ export function PromoSecondaryViews(props) {
                                     <rect x="5" y="2" width="14" height="20" rx="2" />{" "}
                                     <line x1="12" y1="18" x2="12.01" y2="18" />
                                   </svg>
-                                  {t2.channelMobile}
+                                  {t.channelMobile || "Mobile"}
                                 </span>
                               ) : t2.channel === "web" ? (
                                 <span
@@ -1188,7 +1188,7 @@ export function PromoSecondaryViews(props) {
                                     <rect x="2" y="3" width="20" height="14" rx="2" /> <line x1="8" y1="21" x2="16" y2="21" />{" "}
                                     <line x1="12" y1="17" x2="12" y2="21" />
                                   </svg>
-                                  {t2.channelWeb}
+                                  {t.channelWeb || "Web"}
                                 </span>
                               ) : (
                                 <span
@@ -1217,7 +1217,7 @@ export function PromoSecondaryViews(props) {
                                     <circle cx="12" cy="12" r="10" /> <line x1="2" y1="12" x2="22" y2="12" />{" "}
                                     <path d="M12 2a15.3 15.3 0 0 1 4 10 15.3 15.3 0 0 1-4 10 15.3 15.3 0 0 1-4-10 15.3 15.3 0 0 1 4-10z" />
                                   </svg>
-                                  {t2.channelAll}
+                                  {t.channelAll || "All Channels"}
                                 </span>
                               )}
                             </td>{" "}
@@ -1245,7 +1245,7 @@ export function PromoSecondaryViews(props) {
                                   }}
                                 >
                                   {"🔒 "}
-                                  {t2.statusTestMode || "Test mode"}
+                                  {t.statusTestMode || "Test mode"}
                                 </span>
                               ) : t2.status === "ACTIVE" ? (
                                 <span
@@ -1271,7 +1271,7 @@ export function PromoSecondaryViews(props) {
                                       backgroundColor: "#16a34a",
                                     }}
                                   />
-                                  {t2.statusActive}
+                                  {t.statusActive || "Active"}
                                 </span>
                               ) : (
                                 <span
@@ -1297,7 +1297,7 @@ export function PromoSecondaryViews(props) {
                                       backgroundColor: "#9ca3af",
                                     }}
                                   />
-                                  {t2.statusDraft}
+                                  {t.statusDraft || "Draft"}
                                 </span>
                               )}
                             </td>{" "}
@@ -1378,7 +1378,7 @@ export function PromoSecondaryViews(props) {
                                     {" "}
                                     <path d="M12 22s8-4 8-10V5l-8-3-8 3v7c0 6 8 10 8 10z" />
                                   </svg>
-                                  {t2.statusProtected}
+                                  {t.statusProtected || "Protected"}
                                 </span>
                               ) : (
                                 <span
@@ -1388,7 +1388,7 @@ export function PromoSecondaryViews(props) {
                                     whiteSpace: "nowrap",
                                   }}
                                 >
-                                  {t2.statusOpen}
+                                  {t.statusOpen || "Open"}
                                 </span>
                               )}
                             </td>
@@ -1701,7 +1701,7 @@ export function PromoSecondaryViews(props) {
                                   backgroundColor: "#ef4444",
                                 }}
                               />
-                              {t2.statusBlocked}
+                              {t.statusBlocked || "Blocked"}
                             </span>
                           </td>
                         </tr>
@@ -2072,6 +2072,7 @@ export function PromoSecondaryViews(props) {
                               {t2.code}
                               {") - "}
                               {t2.value}
+                              {t2.status === "ACTIVE" ? "" : ` [${t2.status}]`}
                             </option>
                           ))}
                       </select>
@@ -2357,29 +2358,56 @@ export function PromoSecondaryViews(props) {
                             color: "#166534",
                           }}
                         >
-                          {"🎉 Berhasil generate "}
+                          {"🎉 "}
                           {generatedCodesResult.length}
-                          {" kode unik:"}
+                          {lang === "en" ? " unique codes saved to Shopify:" : " kode unik tersimpan di Shopify:"}
                         </span>{" "}
-                        <button
-                          type="button"
-                          onClick={() => {
-                            (navigator.clipboard.writeText(generatedCodesResult.join("\n")),
-                              shopify.toast.show("Semua kode disalin ke clipboard!"));
-                          }}
-                          style={{
-                            background: "#0f172a",
-                            color: "#ffffff",
-                            border: "none",
-                            padding: "4px 10px",
-                            borderRadius: "6px",
-                            fontSize: "11px",
-                            fontWeight: 600,
-                            cursor: "pointer",
-                          }}
-                        >
-                          Copy All
-                        </button>
+                        <div style={{ display: "flex", gap: "6px" }}>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              const csv = ["Code\n", ...generatedCodesResult.map((c) => `${c}\n`)].join("");
+                              const blob = new Blob([csv], { type: "text/csv;charset=utf-8;" });
+                              const url = URL.createObjectURL(blob);
+                              const a = document.createElement("a");
+                              a.href = url;
+                              a.download = `discount-codes-${Date.now()}.csv`;
+                              a.click();
+                              URL.revokeObjectURL(url);
+                            }}
+                            style={{
+                              background: "#ffffff",
+                              color: "#0f172a",
+                              border: "1px solid #cbd5e1",
+                              padding: "4px 10px",
+                              borderRadius: "6px",
+                              fontSize: "11px",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            CSV
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              (navigator.clipboard.writeText(generatedCodesResult.join("\n")),
+                                shopify.toast.show(lang === "en" ? "All codes copied to clipboard!" : "Semua kode disalin ke clipboard!"));
+                            }}
+                            style={{
+                              background: "#0f172a",
+                              color: "#ffffff",
+                              border: "none",
+                              padding: "4px 10px",
+                              borderRadius: "6px",
+                              fontSize: "11px",
+                              fontWeight: 600,
+                              cursor: "pointer",
+                            }}
+                          >
+                            Copy All
+                          </button>
+                        </div>
                       </div>{" "}
                       <div
                         style={{
@@ -2442,14 +2470,26 @@ export function PromoSecondaryViews(props) {
                   </button>{" "}
                   <button
                     type="button"
+                    disabled={fetcher.state !== "idle"}
                     onClick={() => {
+                      if (!bulkDiscountId) {
+                        shopify.toast.show(
+                          lang === "en"
+                            ? "Please select a Discount code first!"
+                            : "Pilih dulu Discount code pada kolom Discount!",
+                          { isError: true }
+                        );
+                        return;
+                      }
                       fetcher.submit(
                         {
                           actionType: "GENERATE_BULK_CODES",
+                          discountId: bulkDiscountId,
                           count: bulkCodeCount,
                           prefix: bulkPrefix,
                           suffix: bulkSuffix,
                           length: bulkCodeLength,
+                          charset: bulkCharset,
                           discountTitle: "Voucher Campaign",
                         },
                         {
@@ -2458,17 +2498,17 @@ export function PromoSecondaryViews(props) {
                       );
                     }}
                     style={{
-                      background: "#0f172a",
+                      background: fetcher.state !== "idle" ? "#475569" : "#0f172a",
                       border: "none",
                       color: "#ffffff",
                       padding: "8px 20px",
                       borderRadius: "8px",
                       fontSize: "13px",
                       fontWeight: 600,
-                      cursor: "pointer",
+                      cursor: fetcher.state !== "idle" ? "not-allowed" : "pointer",
                     }}
                   >
-                    {t.btnGenerate}
+                    {fetcher.state !== "idle" ? (lang === "en" ? "Generating..." : "Memproses...") : t.btnGenerate}
                   </button>
                 </div>
               </div>
@@ -2707,44 +2747,105 @@ export function PromoSecondaryViews(props) {
                           ? "Why is the discount not applied on the single product page?"
                           : "Kenapa diskon belum langsung aktif di halaman produk?"}
                       </strong>
-                      {lang === "en" ? (
-                        <>
-                          {"In Shopify,  "}
-                          <strong>
-                            {viewingProductsDiscount.promoType || "Tiered"}
-                            {" discounts"}
-                          </strong>
-                          {" calculate automatically at  "}
-                          <strong>Cart & Checkout</strong>
-                          {" once the minimum tier quantity ("}
-                          {viewingProductsDiscount.minReqText || "min. 2 items"}
-                          {") is met. Single product pages (PDP) always display normal retail price. "}
-                          <br />
-                          {"👉 Click  "}
-                          <strong>"Test in Cart ↗"</strong>
-                          {" below to automatically add the required quantity and see the "}
-                          {viewingProductsDiscount.value}
-                          {" discount applied live in the cart!"}
-                        </>
-                      ) : (
-                        <>
-                          {"Di arsitektur Shopify,  "}
-                          <strong>diskon pesanan/bertingkat (Tiered)</strong>
-                          {" dihitung dan aktif di  "}
-                          <strong>Keranjang (Cart) & Checkout</strong>
-                          {" saat syarat kuantitas terpenuhi ("}
-                          {viewingProductsDiscount.minReqText || "beli minimal 2 koper"}
-                          {"). Halaman produk (PDP) selalu menampilkan harga satuan normal. "}
-                          <br />
-                          {"👉 Klik tombol  "}
-                          <strong>"Test di Keranjang ↗"</strong>
-                          {" di bawah untuk otomatis memasukkan kuantitas syarat dan melihat diskon "}
-                          {viewingProductsDiscount.value}
-                          {" aktif di keranjang toko!"}
-                        </>
-                      )}
+                      {(() => {
+                        const buyIds = viewingProductsDiscount.bxgyData?.buyProductIds || [];
+                        const firstBuy = buyIds.length > 0 ? getProductDetails({ id: buyIds[0] }) : null;
+                        if (viewingProductsDiscount.isBxgy) {
+                          return lang === "en" ? (
+                            <>
+                              {"In Shopify, "}
+                              <strong>{viewingProductsDiscount.promoType || "Free gift / BXGY"}</strong>
+                              {" activates automatically at "}
+                              <strong>Cart & Checkout</strong>
+                              {firstBuy?.title
+                                ? ` once the qualifying product (${firstBuy.title}) and reward item are both in the cart.`
+                                : " once the qualifying product and reward item are both in the cart."}
+                              {" Single product pages (PDP) always display normal retail price."}
+                              <br />
+                              {"👉 Click "}
+                              <strong>"Test in Cart ↗"</strong>
+                              {" below to add the required bundle automatically and see "}
+                              {viewingProductsDiscount.value}
+                              {" applied live!"}
+                            </>
+                          ) : (
+                            <>
+                              {"Di Shopify, promo "}
+                              <strong>{viewingProductsDiscount.promoType || "Free gift / BXGY"}</strong>
+                              {" aktif otomatis di "}
+                              <strong>Keranjang (Cart) & Checkout</strong>
+                              {firstBuy?.title
+                                ? ` saat produk syarat (${firstBuy.title}) dan produk hadiah sama-sama masuk keranjang.`
+                                : " saat produk syarat dan produk hadiah sama-sama masuk keranjang."}
+                              {" Halaman produk (PDP) selalu menampilkan harga normal."}
+                              <br />
+                              {"👉 Klik "}
+                              <strong>"Test di Keranjang ↗"</strong>
+                              {" di bawah untuk otomatis memasukkan paket syarat + hadiah agar diskon "}
+                              {viewingProductsDiscount.value}
+                              {" langsung aktif!"}
+                            </>
+                          );
+                        }
+                        return lang === "en" ? (
+                          <>
+                            {"In Shopify,  "}
+                            <strong>
+                              {viewingProductsDiscount.promoType || "Tiered"}
+                              {" discounts"}
+                            </strong>
+                            {" calculate automatically at  "}
+                            <strong>Cart & Checkout</strong>
+                            {" once the minimum tier quantity ("}
+                            {viewingProductsDiscount.minReqText || "min. 2 items"}
+                            {") is met. Single product pages (PDP) always display normal retail price. "}
+                            <br />
+                            {"👉 Click  "}
+                            <strong>"Test in Cart ↗"</strong>
+                            {" below to automatically add the required quantity and see the "}
+                            {viewingProductsDiscount.value}
+                            {" discount applied live in the cart!"}
+                          </>
+                        ) : (
+                          <>
+                            {"Di arsitektur Shopify,  "}
+                            <strong>diskon pesanan/bertingkat (Tiered)</strong>
+                            {" dihitung dan aktif di  "}
+                            <strong>Keranjang (Cart) & Checkout</strong>
+                            {" saat syarat kuantitas terpenuhi ("}
+                            {viewingProductsDiscount.minReqText || "beli minimal 2 koper"}
+                            {"). Halaman produk (PDP) selalu menampilkan harga satuan normal. "}
+                            <br />
+                            {"👉 Klik tombol  "}
+                            <strong>"Test di Keranjang ↗"</strong>
+                            {" di bawah untuk otomatis memasukkan kuantitas syarat dan melihat diskon "}
+                            {viewingProductsDiscount.value}
+                            {" aktif di keranjang toko!"}
+                          </>
+                        );
+                      })()}
                     </div>
                   </div>{" "}
+                  {viewingProductsDiscount.isBxgy && (viewingProductsDiscount.bxgyData?.buyProductIds?.length || 0) > 0 && (() => {
+                    const allBuyIds = viewingProductsDiscount.bxgyData?.buyProductIds || [];
+                    const isAmtBuy = viewingProductsDiscount.bxgyData?.buyType === "amount";
+                    const buyAmtNum = parseFloat(viewingProductsDiscount.bxgyData?.buyValue || "0") || 0;
+                    const buyProds = allBuyIds.slice(0, 3).map((pid) => getProductDetails({ id: pid }));
+                    const amtLabel = isAmtBuy ? `Min. spend Rp ${buyAmtNum.toLocaleString("id-ID")} — ` : "";
+                    return (
+                      <div style={{ marginBottom: "14px", padding: "10px 12px", borderRadius: "10px", background: "#fffbeb", border: "1px solid #fde68a" }}>
+                        <div style={{ fontSize: "11.5px", fontWeight: 700, color: "#92400e", marginBottom: "4px" }}>
+                          {lang === "en" ? "Customer must buy (Qualifying X):" : "Syarat wajib dibeli (Produk X):"}
+                        </div>
+                        <div style={{ fontSize: "12.5px", color: "#78350f", fontWeight: 600 }}>
+                          {amtLabel}
+                          {allBuyIds.length >= 15
+                            ? (lang === "en" ? `All eligible store products (${allBuyIds.length}+ items)` : `Semua produk toko yang berlaku (${allBuyIds.length}+ produk)`)
+                            : `${viewingProductsDiscount.bxgyData?.buyType === "quantity" ? `${viewingProductsDiscount.bxgyData?.buyValue || 1}x ` : ""}${buyProds.map((bp) => bp.title).join(" / ")}`}
+                        </div>
+                      </div>
+                    );
+                  })()}
                   <div
                     style={{
                       marginBottom: "10px",
@@ -2753,9 +2854,13 @@ export function PromoSecondaryViews(props) {
                       color: "#475569",
                     }}
                   >
-                    {lang === "en"
-                      ? "Qualifying products eligible for this offer:"
-                      : "Daftar produk koper yang memenuhi syarat promo ini:"}
+                    {viewingProductsDiscount.isBxgy
+                      ? lang === "en"
+                        ? "Reward / discounted product (Y) for this offer:"
+                        : "Produk hadiah / target diskon (Y) untuk promo ini:"
+                      : lang === "en"
+                        ? "Qualifying products eligible for this offer:"
+                        : "Daftar produk koper yang memenuhi syarat promo ini:"}
                   </div>
                   {viewingProductsDiscount.targetProducts.length === 0 ? (
                     <div
@@ -2786,15 +2891,47 @@ export function PromoSecondaryViews(props) {
                             !viewingProductsDiscount.isAutomatic &&
                             viewingProductsDiscount.code &&
                             viewingProductsDiscount.code !== "NO_CODE",
-                          h = viewingProductsDiscount.code || "",
-                          b = d
-                            ? g
-                              ? `https://${shopInfo.myshopifyDomain}/discount/${encodeURIComponent(h)}?redirect=/cart/add%3Fid%3D${d}%26quantity%3D${u}%26return_to%3D/cart`
-                              : `https://${shopInfo.myshopifyDomain}/cart/add?id=${d}&quantity=${u}&return_to=/cart`
-                            : `https://${shopInfo.myshopifyDomain}/products/${a.handle}`,
-                          I = g
-                            ? `https://${shopInfo.myshopifyDomain}/discount/${encodeURIComponent(h)}?redirect=/products/${a.handle}`
-                            : `https://${shopInfo.myshopifyDomain}/products/${a.handle}`;
+                          h = viewingProductsDiscount.code || "";
+                        const bxgyBuyIds = viewingProductsDiscount.bxgyData?.buyProductIds || [];
+                        const resolvedBuyCandidates = bxgyBuyIds
+                          .map((pid) => getProductDetails({ id: pid }))
+                          .filter((bp) => bp.variantId && bp.availableForSale !== false);
+                        const isAmtBxgy = viewingProductsDiscount.bxgyData?.buyType === "amount";
+                        const minAmtTarget = parseFloat(viewingProductsDiscount.bxgyData?.buyValue || "0") || 0;
+                        const firstBuyProd =
+                          (isAmtBxgy && minAmtTarget > 0
+                            ? resolvedBuyCandidates.find((bp) => bp.variantId !== d && parseFloat(bp.price || "0") >= minAmtTarget)
+                            : null) ||
+                          resolvedBuyCandidates.find((bp) => bp.variantId !== d) ||
+                          resolvedBuyCandidates[0] ||
+                          null;
+                        let buyQtyNum =
+                          viewingProductsDiscount.bxgyData?.buyType === "quantity"
+                            ? Math.max(1, parseInt(viewingProductsDiscount.bxgyData?.buyValue || "1", 10) || 1)
+                            : 1;
+                        if (isAmtBxgy && minAmtTarget > 0 && firstBuyProd) {
+                          const unitP = parseFloat(firstBuyProd.price || "0") || 0;
+                          if (unitP > 0 && unitP < minAmtTarget) {
+                            buyQtyNum = Math.min(20, Math.ceil(minAmtTarget / unitP));
+                          }
+                        }
+                        const getQtyNum = Math.max(1, parseInt(viewingProductsDiscount.bxgyData?.getQty || "1", 10) || 1);
+                        let cartTargetPath = `/cart/add?id=${d}&quantity=${u}&return_to=/cart`;
+                        if (d && viewingProductsDiscount.isBxgy) {
+                          if (firstBuyProd?.variantId && firstBuyProd.variantId !== d) {
+                            cartTargetPath = `/cart/${firstBuyProd.variantId}:${buyQtyNum},${d}:${getQtyNum}`;
+                          } else {
+                            cartTargetPath = `/cart/${d}:${buyQtyNum + getQtyNum}`;
+                          }
+                        }
+                        const b = d
+                          ? g
+                            ? `https://${shopInfo.myshopifyDomain}/discount/${encodeURIComponent(h)}?redirect=${encodeURIComponent(cartTargetPath)}`
+                            : `https://${shopInfo.myshopifyDomain}${cartTargetPath}`
+                          : `https://${shopInfo.myshopifyDomain}/products/${a.handle}`;
+                        const I = g
+                          ? `https://${shopInfo.myshopifyDomain}/discount/${encodeURIComponent(h)}?redirect=/products/${a.handle}`
+                          : `https://${shopInfo.myshopifyDomain}/products/${a.handle}`;
                         return (
                           <div
                             key={t2?.id || a.handle || r}

@@ -1,688 +1,615 @@
 {%- comment -%}
-  OmniPromo • Combined Milestone Discount Widget
-  Spend & Save More / Milestone Rewards for American Tourister Storefront (IDR Native)
-  Ultra-Premium High-Converting Design
+OmniPromo • Combined Milestone Discount Widget
+Spend & Save More / Milestone Rewards for American Tourister Storefront (IDR Native)
+Ultra-Premium High-Converting Design
 {%- endcomment -%}
-
 {% liquid
-  assign current_variant = variant | default: product.selected_or_first_available_variant
-  assign base_price = current_variant.price
-  assign cart_total = cart.total_price | default: 0
-  assign discount_title = product.metafields.custom.discount_title.value | default: global_title | default: shop.metafields.custom.global_promo_title.value | default: 'Spend More, Save More'
-  assign milestones_raw = product.metafields.custom.discount_milestones.value | default: shop.metafields.custom.global_milestones.value
-  assign display_cfg = shop.metafields.omnipromo.display_config.value
-  assign combined_cfg_badge = ''
-  if display_cfg != blank and display_cfg.promoTemplate == 'combined_discount'
-    if display_cfg.widgetTitle != blank
-      assign discount_title = display_cfg.widgetTitle
-    endif
-    if display_cfg.badgeText != blank
-      assign combined_cfg_badge = display_cfg.badgeText
-    endif
-  endif
+assign current_variant = variant | default: product.selected_or_first_available_variant
+assign base_price = current_variant.price
+assign cart_total = cart.total_price | default: 0
+assign discount_title = product.metafields.custom.discount_title.value | default: global_title | default: shop.metafields.custom.global_promo_title.value | default: 'Spend More, Save More'
+assign milestones_raw = product.metafields.custom.discount_milestones.value | default: shop.metafields.custom.global_milestones.value
+assign display_cfg = shop.metafields.omnipromo.display_config.value
+assign combined_cfg_badge = ''
+if display_cfg != blank and display_cfg.promoTemplate == 'combined_discount'
+if display_cfg.widgetTitle != blank
+assign discount_title = display_cfg.widgetTitle
+endif
+if display_cfg.badgeText != blank
+assign combined_cfg_badge = display_cfg.badgeText
+endif
+endif
 %}
-
 <div id="omnipromo-combined-widget" class="omnipromo-combined-container" data-base-price="{{ base_price }}" data-cart-total="{{ cart_total }}">
-  <!-- Top Accent Bar -->
-  <div class="omnipromo-combined-accent"></div>
-
-  <!-- Header -->
-  <div class="omnipromo-combined-header">
-    <div class="omnipromo-combined-header-left">
-      <div class="omnipromo-icon-badge">
-        <span class="omnipromo-pulse-dot"></span>
-        <span>🔥</span>
-      </div>
-      <div class="omnipromo-title-group">
-        <span class="omnipromo-eyebrow">AMERICAN TOURISTER EXCLUSIVE</span>
-        <h4 class="omnipromo-combined-title">{{ discount_title }}</h4>
-      </div>
-    </div>
-    <div class="omnipromo-badge-pill">
-      <span class="omnipromo-badge-dot"></span>
-      <span>{% if combined_cfg_badge != blank %}{{ combined_cfg_badge }}{% else %}SPEND & SAVE{% endif %}</span>
-    </div>
-  </div>
-
-  <!-- Dynamic Status Box -->
-  <div id="omnipromo-combined-status" class="omnipromo-combined-status">
-    <div class="omnipromo-status-icon">🛍️</div>
-    <div class="omnipromo-status-text">
-      Memuat penawaran spesial belanja...
-    </div>
-  </div>
-
-  <!-- Milestone Progress Bar -->
-  <div class="omnipromo-progress-section">
-    <div class="omnipromo-progress-track">
-      <div id="omnipromo-progress-bar" class="omnipromo-progress-fill" style="width: 0%;">
-        <span class="omnipromo-progress-glow"></span>
-      </div>
-    </div>
-    <div class="omnipromo-milestone-points" id="omnipromo-combined-points">
-      <div class="omnipromo-point" data-target="500000" id="omnipromo-pt-1">
-        <div class="omnipromo-point-circle">1</div>
-        <span class="omnipromo-point-label">Rp 500rb <span class="omnipromo-pct-sub">(10%)</span></span>
-      </div>
-      <div class="omnipromo-point" data-target="1000000" id="omnipromo-pt-2">
-        <div class="omnipromo-point-circle">2</div>
-        <span class="omnipromo-point-label">Rp 1jt <span class="omnipromo-pct-sub">(20%)</span></span>
-      </div>
-    </div>
-  </div>
-
-  <!-- Milestone Voucher Cards -->
-  <div class="omnipromo-milestone-cards" id="omnipromo-combined-cards">
-    <!-- Card 1 -->
-    <div class="omnipromo-milestone-card" id="omnipromo-card-1" data-min="500000">
-      <div class="omnipromo-milestone-left">
-        <div class="omnipromo-milestone-check">
-          <span class="omnipromo-check-icon">✓</span>
-        </div>
-        <div class="omnipromo-milestone-info">
-          <div class="omnipromo-milestone-name">Belanja Min. Rp 500.000</div>
-          <div class="omnipromo-milestone-sub">Dapatkan diskon langsung 10%</div>
-        </div>
-      </div>
-      <div class="omnipromo-milestone-badge">
-        <span class="omnipromo-badge-val">10% OFF</span>
-      </div>
-    </div>
-
-    <!-- Card 2 -->
-    <div class="omnipromo-milestone-card" id="omnipromo-card-2" data-min="1000000">
-      <div class="omnipromo-milestone-left">
-        <div class="omnipromo-milestone-check">
-          <span class="omnipromo-check-icon">✓</span>
-        </div>
-        <div class="omnipromo-milestone-info">
-          <div class="omnipromo-milestone-name">Belanja Min. Rp 1.000.000</div>
-          <div class="omnipromo-milestone-sub">Dapatkan diskon langsung 20%</div>
-        </div>
-      </div>
-      <div class="omnipromo-milestone-badge omnipromo-badge--best">
-        <span class="omnipromo-badge-val">20% OFF</span>
-        <span class="omnipromo-best-tag">BEST VALUE</span>
-      </div>
-    </div>
-  </div>
+<!-- Top Accent Bar -->
+<div class="omnipromo-combined-accent"></div>
+<!-- Header -->
+<div class="omnipromo-combined-header">
+<div class="omnipromo-combined-header-left">
+<div class="omnipromo-icon-badge">
+<span class="omnipromo-pulse-dot"></span>
+<span>🔥</span>
 </div>
-
+<div class="omnipromo-title-group">
+<span class="omnipromo-eyebrow">AMERICAN TOURISTER EXCLUSIVE</span>
+<h4 class="omnipromo-combined-title">{{ discount_title }}</h4>
+</div>
+</div>
+<div class="omnipromo-badge-pill">
+<span class="omnipromo-badge-dot"></span>
+<span>{% if combined_cfg_badge != blank %}{{ combined_cfg_badge }}{% else %}SPEND & SAVE{% endif %}</span>
+</div>
+</div>
+<!-- Dynamic Status Box -->
+<div id="omnipromo-combined-status" class="omnipromo-combined-status">
+<div class="omnipromo-status-icon">🛍️</div>
+<div class="omnipromo-status-text">
+Memuat penawaran spesial belanja...
+</div>
+</div>
+<!-- Milestone Progress Bar -->
+<div class="omnipromo-progress-section">
+<div class="omnipromo-progress-track">
+<div id="omnipromo-progress-bar" class="omnipromo-progress-fill" style="width: 0%;">
+<span class="omnipromo-progress-glow"></span>
+</div>
+</div>
+<div class="omnipromo-milestone-points" id="omnipromo-combined-points">
+<div class="omnipromo-point" data-target="500000" id="omnipromo-pt-1">
+<div class="omnipromo-point-circle">1</div>
+<span class="omnipromo-point-label">Rp 500rb <span class="omnipromo-pct-sub">(10%)</span></span>
+</div>
+<div class="omnipromo-point" data-target="1000000" id="omnipromo-pt-2">
+<div class="omnipromo-point-circle">2</div>
+<span class="omnipromo-point-label">Rp 1jt <span class="omnipromo-pct-sub">(20%)</span></span>
+</div>
+</div>
+</div>
+<!-- Milestone Voucher Cards -->
+<div class="omnipromo-milestone-cards" id="omnipromo-combined-cards">
+<!-- Card 1 -->
+<div class="omnipromo-milestone-card" id="omnipromo-card-1" data-min="500000">
+<div class="omnipromo-milestone-left">
+<div class="omnipromo-milestone-check">
+<span class="omnipromo-check-icon">✓</span>
+</div>
+<div class="omnipromo-milestone-info">
+<div class="omnipromo-milestone-name">Belanja Min. Rp 500.000</div>
+<div class="omnipromo-milestone-sub">Dapatkan diskon langsung 10%</div>
+</div>
+</div>
+<div class="omnipromo-milestone-badge">
+<span class="omnipromo-badge-val">10% OFF</span>
+</div>
+</div>
+<!-- Card 2 -->
+<div class="omnipromo-milestone-card" id="omnipromo-card-2" data-min="1000000">
+<div class="omnipromo-milestone-left">
+<div class="omnipromo-milestone-check">
+<span class="omnipromo-check-icon">✓</span>
+</div>
+<div class="omnipromo-milestone-info">
+<div class="omnipromo-milestone-name">Belanja Min. Rp 1.000.000</div>
+<div class="omnipromo-milestone-sub">Dapatkan diskon langsung 20%</div>
+</div>
+</div>
+<div class="omnipromo-milestone-badge omnipromo-badge--best">
+<span class="omnipromo-badge-val">20% OFF</span>
+<span class="omnipromo-best-tag">BEST VALUE</span>
+</div>
+</div>
+</div>
+</div>
 <style>
-  #omnipromo-combined-widget style,
-  #omnipromo-combined-widget script,
-  .omnipromo-combined-container style,
-  .omnipromo-combined-container script {
-    display: none !important;
-  }
-
-  /* Ultra-Premium Container */
-  .omnipromo-combined-container {
-    width: 100% !important;
-    margin: 14px 0 18px 0 !important;
-    padding: 16px 18px !important;
-    background: #ffffff !important;
-    border: 1.5px solid #FDE2E4 !important;
-    border-radius: 16px !important;
-    box-sizing: border-box !important;
-    font-family: inherit !important;
-    display: block !important;
-    position: relative !important;
-    overflow: hidden !important;
-    box-shadow: 0 4px 20px -2px rgba(211, 30, 71, 0.08), 0 1px 4px rgba(0, 0, 0, 0.04) !important;
-  }
-
-  .omnipromo-combined-accent {
-    position: absolute !important;
-    top: 0 !important;
-    left: 0 !important;
-    right: 0 !important;
-    height: 4px !important;
-    background: linear-gradient(90deg, #D31E47 0%, #FB7185 45%, #F59E0B 100%) !important;
-  }
-
-  /* Header */
-  .omnipromo-combined-header {
-    display: flex !important;
-    justify-content: space-between !important;
-    align-items: center !important;
-    margin-bottom: 12px !important;
-    padding-top: 2px !important;
-    gap: 8px !important;
-  }
-
-  .omnipromo-combined-header-left {
-    display: flex !important;
-    align-items: center !important;
-    gap: 10px !important;
-  }
-
-  .omnipromo-icon-badge {
-    width: 34px !important;
-    height: 34px !important;
-    border-radius: 10px !important;
-    background: linear-gradient(135deg, #FFF1F2 0%, #FFE4E6 100%) !important;
-    border: 1px solid #FECDD3 !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    font-size: 16px !important;
-    box-shadow: 0 2px 6px rgba(211, 30, 71, 0.1) !important;
-    position: relative !important;
-    flex-shrink: 0 !important;
-  }
-
-  .omnipromo-pulse-dot {
-    position: absolute !important;
-    top: -2px !important;
-    right: -2px !important;
-    width: 8px !important;
-    height: 8px !important;
-    border-radius: 50% !important;
-    background: #D31E47 !important;
-    box-shadow: 0 0 0 2px #ffffff !important;
-    animation: omnipromoPulse 1.8s infinite !important;
-  }
-
-  @keyframes omnipromoPulse {
-    0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(211, 30, 71, 0.7); }
-    70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(211, 30, 71, 0); }
-    100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(211, 30, 71, 0); }
-  }
-
-  .omnipromo-title-group {
-    display: flex !important;
-    flex-direction: column !important;
-    gap: 1px !important;
-  }
-
-  .omnipromo-eyebrow {
-    font-size: 9.5px !important;
-    font-weight: 800 !important;
-    letter-spacing: 0.8px !important;
-    color: #D31E47 !important;
-    text-transform: uppercase !important;
-    line-height: 1 !important;
-  }
-
-  .omnipromo-combined-title {
-    font-size: 14px !important;
-    font-weight: 800 !important;
-    color: #111827 !important;
-    letter-spacing: -0.2px !important;
-    margin: 0 !important;
-    line-height: 1.25 !important;
-  }
-
-  .omnipromo-badge-pill {
-    background: linear-gradient(135deg, #D31E47 0%, #BE123C 100%) !important;
-    color: #ffffff !important;
-    font-size: 10px !important;
-    font-weight: 800 !important;
-    padding: 5px 11px !important;
-    border-radius: 999px !important;
-    letter-spacing: 0.6px !important;
-    text-transform: uppercase !important;
-    box-shadow: 0 2px 8px rgba(211, 30, 71, 0.25) !important;
-    display: flex !important;
-    align-items: center !important;
-    gap: 5px !important;
-    white-space: nowrap !important;
-    flex-shrink: 0 !important;
-  }
-
-  .omnipromo-badge-dot {
-    width: 5px !important;
-    height: 5px !important;
-    border-radius: 50% !important;
-    background: #ffffff !important;
-  }
-
-  /* Status Box */
-  .omnipromo-combined-status {
-    background: linear-gradient(135deg, #FFF5F6 0%, #FFFBEB 100%) !important;
-    border: 1px solid #FECDD3 !important;
-    border-radius: 12px !important;
-    padding: 10px 13px !important;
-    margin-bottom: 14px !important;
-    display: flex !important;
-    align-items: center !important;
-    gap: 9px !important;
-    box-shadow: 0 1px 3px rgba(211, 30, 71, 0.04) !important;
-  }
-
-  .omnipromo-status-icon {
-    font-size: 15px !important;
-    line-height: 1 !important;
-    flex-shrink: 0 !important;
-  }
-
-  .omnipromo-status-text {
-    font-size: 12px !important;
-    color: #374151 !important;
-    font-weight: 500 !important;
-    line-height: 1.45 !important;
-  }
-
-  .omnipromo-status-text strong {
-    color: #D31E47 !important;
-    font-weight: 800 !important;
-  }
-
-  /* Progress Section */
-  .omnipromo-progress-section {
-    margin-bottom: 14px !important;
-    padding: 0 4px !important;
-  }
-
-  .omnipromo-progress-track {
-    height: 8px !important;
-    background: #F3F4F6 !important;
-    border-radius: 999px !important;
-    overflow: hidden !important;
-    position: relative !important;
-    margin-bottom: 10px !important;
-    box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08) !important;
-  }
-
-  .omnipromo-progress-fill {
-    height: 100% !important;
-    background: linear-gradient(90deg, #D31E47 0%, #F59E0B 50%, #10B981 100%) !important;
-    border-radius: 999px !important;
-    transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1) !important;
-    position: relative !important;
-  }
-
-  .omnipromo-progress-glow {
-    position: absolute !important;
-    right: 0 !important;
-    top: 0 !important;
-    bottom: 0 !important;
-    width: 14px !important;
-    background: #ffffff !important;
-    opacity: 0.45 !important;
-    filter: blur(2px) !important;
-  }
-
-  .omnipromo-milestone-points {
-    display: flex !important;
-    justify-content: space-between !important;
-    align-items: flex-start !important;
-  }
-
-  .omnipromo-point {
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: center !important;
-    gap: 4px !important;
-    position: relative !important;
-    flex: 1 !important;
-    text-align: center !important;
-  }
-
-  .omnipromo-point-circle {
-    width: 24px !important;
-    height: 24px !important;
-    border-radius: 50% !important;
-    background: #ffffff !important;
-    border: 2px solid #E5E7EB !important;
-    color: #6B7280 !important;
-    font-size: 11px !important;
-    font-weight: 800 !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06) !important;
-  }
-
-  .omnipromo-point.active-target .omnipromo-point-circle {
-    border-color: #D31E47 !important;
-    color: #D31E47 !important;
-    background: #FFF1F2 !important;
-    box-shadow: 0 0 0 3px rgba(211, 30, 71, 0.15) !important;
-  }
-
-  .omnipromo-point.unlocked .omnipromo-point-circle {
-    background: linear-gradient(135deg, #10B981 0%, #059669 100%) !important;
-    border-color: #059669 !important;
-    color: #ffffff !important;
-    box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2) !important;
-  }
-
-  .omnipromo-point-label {
-    font-size: 11px !important;
-    color: #6B7280 !important;
-    font-weight: 700 !important;
-    transition: color 0.2s ease !important;
-  }
-
-  .omnipromo-pct-sub {
-    color: #9CA3AF !important;
-    font-weight: 600 !important;
-  }
-
-  .omnipromo-point.active-target .omnipromo-point-label {
-    color: #D31E47 !important;
-    font-weight: 800 !important;
-  }
-
-  .omnipromo-point.unlocked .omnipromo-point-label {
-    color: #059669 !important;
-    font-weight: 800 !important;
-  }
-
-  /* Milestone Voucher Cards */
-  .omnipromo-milestone-cards {
-    display: flex !important;
-    flex-direction: column !important;
-    gap: 8px !important;
-  }
-
-  .omnipromo-milestone-card {
-    display: flex !important;
-    align-items: center !important;
-    justify-content: space-between !important;
-    background: #ffffff !important;
-    border: 1.5px solid #F3F4F6 !important;
-    border-left: 4.5px solid #E5E7EB !important;
-    border-radius: 12px !important;
-    padding: 10px 14px !important;
-    transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
-    position: relative !important;
-    box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03) !important;
-  }
-
-  .omnipromo-milestone-card:hover {
-    transform: translateY(-1.5px) !important;
-    box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06) !important;
-  }
-
-  .omnipromo-milestone-card.active-target {
-    border-color: #FECDD3 !important;
-    border-left-color: #D31E47 !important;
-    background: linear-gradient(135deg, #FFF9FA 0%, #ffffff 100%) !important;
-    box-shadow: 0 2px 8px rgba(211, 30, 71, 0.08) !important;
-  }
-
-  .omnipromo-milestone-card.unlocked {
-    border-color: #A7F3D0 !important;
-    border-left-color: #10B981 !important;
-    background: linear-gradient(135deg, #F0FDF4 0%, #ffffff 100%) !important;
-    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.08) !important;
-  }
-
-  .omnipromo-milestone-left {
-    display: flex !important;
-    align-items: center !important;
-    gap: 11px !important;
-  }
-
-  .omnipromo-milestone-check {
-    width: 24px !important;
-    height: 24px !important;
-    border-radius: 50% !important;
-    background: #F9FAFB !important;
-    border: 1.5px dashed #D1D5DB !important;
-    color: #9CA3AF !important;
-    font-size: 11px !important;
-    display: flex !important;
-    align-items: center !important;
-    justify-content: center !important;
-    font-weight: 800 !important;
-    transition: all 0.2s ease !important;
-    flex-shrink: 0 !important;
-  }
-
-  .omnipromo-milestone-card.active-target .omnipromo-milestone-check {
-    background: #FFF1F2 !important;
-    border: 1.5px solid #D31E47 !important;
-    color: #D31E47 !important;
-    box-shadow: 0 0 0 2px rgba(211, 30, 71, 0.15) !important;
-  }
-
-  .omnipromo-milestone-card.unlocked .omnipromo-milestone-check {
-    background: linear-gradient(135deg, #10B981 0%, #059669 100%) !important;
-    border: none !important;
-    color: #ffffff !important;
-    box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3) !important;
-  }
-
-  .omnipromo-milestone-info {
-    display: flex !important;
-    flex-direction: column !important;
-    gap: 2px !important;
-  }
-
-  .omnipromo-milestone-name {
-    font-size: 13px !important;
-    font-weight: 700 !important;
-    color: #111827 !important;
-    letter-spacing: -0.1px !important;
-  }
-
-  .omnipromo-milestone-card.active-target .omnipromo-milestone-name {
-    color: #D31E47 !important;
-  }
-
-  .omnipromo-milestone-card.unlocked .omnipromo-milestone-name {
-    color: #065F46 !important;
-  }
-
-  .omnipromo-milestone-sub {
-    font-size: 11px !important;
-    color: #6B7280 !important;
-    font-weight: 500 !important;
-  }
-
-  .omnipromo-milestone-badge {
-    background: #F9FAFB !important;
-    color: #374151 !important;
-    border: 1px solid #E5E7EB !important;
-    font-size: 12px !important;
-    font-weight: 800 !important;
-    padding: 5px 12px !important;
-    border-radius: 8px !important;
-    display: flex !important;
-    flex-direction: column !important;
-    align-items: center !important;
-    gap: 2px !important;
-    flex-shrink: 0 !important;
-    transition: all 0.2s ease !important;
-  }
-
-  .omnipromo-milestone-card.active-target .omnipromo-milestone-badge {
-    background: linear-gradient(135deg, #FFF1F2 0%, #FFE4E6 100%) !important;
-    color: #D31E47 !important;
-    border: 1.5px dashed #FDA4AF !important;
-    box-shadow: 0 2px 6px rgba(211, 30, 71, 0.12) !important;
-  }
-
-  .omnipromo-milestone-card.unlocked .omnipromo-milestone-badge {
-    background: linear-gradient(135deg, #10B981 0%, #059669 100%) !important;
-    color: #ffffff !important;
-    border: none !important;
-    box-shadow: 0 2px 8px rgba(16, 185, 129, 0.25) !important;
-  }
-
-  .omnipromo-best-tag {
-    font-size: 8px !important;
-    font-weight: 800 !important;
-    color: #D31E47 !important;
-    background: #FFE4E6 !important;
-    padding: 1px 4px !important;
-    border-radius: 4px !important;
-    letter-spacing: 0.4px !important;
-    text-transform: uppercase !important;
-  }
-
-  .omnipromo-milestone-card.unlocked .omnipromo-best-tag {
-    background: rgba(255, 255, 255, 0.25) !important;
-    color: #ffffff !important;
-  }
+#omnipromo-combined-widget style,
+#omnipromo-combined-widget script,
+.omnipromo-combined-container style,
+.omnipromo-combined-container script {
+display: none !important;
+}
+/* Ultra-Premium Container */
+.omnipromo-combined-container {
+width: 100% !important;
+margin: 14px 0 18px 0 !important;
+padding: 16px 18px !important;
+background: #ffffff !important;
+border: 1.5px solid #FDE2E4 !important;
+border-radius: 16px !important;
+box-sizing: border-box !important;
+font-family: inherit !important;
+display: block !important;
+position: relative !important;
+overflow: hidden !important;
+box-shadow: 0 4px 20px -2px rgba(211, 30, 71, 0.08), 0 1px 4px rgba(0, 0, 0, 0.04) !important;
+}
+.omnipromo-combined-accent {
+position: absolute !important;
+top: 0 !important;
+left: 0 !important;
+right: 0 !important;
+height: 4px !important;
+background: linear-gradient(90deg, #D31E47 0%, #FB7185 45%, #F59E0B 100%) !important;
+}
+/* Header */
+.omnipromo-combined-header {
+display: flex !important;
+justify-content: space-between !important;
+align-items: center !important;
+margin-bottom: 12px !important;
+padding-top: 2px !important;
+gap: 8px !important;
+}
+.omnipromo-combined-header-left {
+display: flex !important;
+align-items: center !important;
+gap: 10px !important;
+}
+.omnipromo-icon-badge {
+width: 34px !important;
+height: 34px !important;
+border-radius: 10px !important;
+background: linear-gradient(135deg, #FFF1F2 0%, #FFE4E6 100%) !important;
+border: 1px solid #FECDD3 !important;
+display: flex !important;
+align-items: center !important;
+justify-content: center !important;
+font-size: 16px !important;
+box-shadow: 0 2px 6px rgba(211, 30, 71, 0.1) !important;
+position: relative !important;
+flex-shrink: 0 !important;
+}
+.omnipromo-pulse-dot {
+position: absolute !important;
+top: -2px !important;
+right: -2px !important;
+width: 8px !important;
+height: 8px !important;
+border-radius: 50% !important;
+background: #D31E47 !important;
+box-shadow: 0 0 0 2px #ffffff !important;
+animation: omnipromoPulse 1.8s infinite !important;
+}
+@keyframes omnipromoPulse {
+0% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(211, 30, 71, 0.7); }
+70% { transform: scale(1); box-shadow: 0 0 0 6px rgba(211, 30, 71, 0); }
+100% { transform: scale(0.95); box-shadow: 0 0 0 0 rgba(211, 30, 71, 0); }
+}
+.omnipromo-title-group {
+display: flex !important;
+flex-direction: column !important;
+gap: 1px !important;
+}
+.omnipromo-eyebrow {
+font-size: 9.5px !important;
+font-weight: 800 !important;
+letter-spacing: 0.8px !important;
+color: #D31E47 !important;
+text-transform: uppercase !important;
+line-height: 1 !important;
+}
+.omnipromo-combined-title {
+font-size: 14px !important;
+font-weight: 800 !important;
+color: #111827 !important;
+letter-spacing: -0.2px !important;
+margin: 0 !important;
+line-height: 1.25 !important;
+}
+.omnipromo-badge-pill {
+background: linear-gradient(135deg, #D31E47 0%, #BE123C 100%) !important;
+color: #ffffff !important;
+font-size: 10px !important;
+font-weight: 800 !important;
+padding: 5px 11px !important;
+border-radius: 999px !important;
+letter-spacing: 0.6px !important;
+text-transform: uppercase !important;
+box-shadow: 0 2px 8px rgba(211, 30, 71, 0.25) !important;
+display: flex !important;
+align-items: center !important;
+gap: 5px !important;
+white-space: nowrap !important;
+flex-shrink: 0 !important;
+}
+.omnipromo-badge-dot {
+width: 5px !important;
+height: 5px !important;
+border-radius: 50% !important;
+background: #ffffff !important;
+}
+/* Status Box */
+.omnipromo-combined-status {
+background: linear-gradient(135deg, #FFF5F6 0%, #FFFBEB 100%) !important;
+border: 1px solid #FECDD3 !important;
+border-radius: 12px !important;
+padding: 10px 13px !important;
+margin-bottom: 14px !important;
+display: flex !important;
+align-items: center !important;
+gap: 9px !important;
+box-shadow: 0 1px 3px rgba(211, 30, 71, 0.04) !important;
+}
+.omnipromo-status-icon {
+font-size: 15px !important;
+line-height: 1 !important;
+flex-shrink: 0 !important;
+}
+.omnipromo-status-text {
+font-size: 12px !important;
+color: #374151 !important;
+font-weight: 500 !important;
+line-height: 1.45 !important;
+}
+.omnipromo-status-text strong {
+color: #D31E47 !important;
+font-weight: 800 !important;
+}
+/* Progress Section */
+.omnipromo-progress-section {
+margin-bottom: 14px !important;
+padding: 0 4px !important;
+}
+.omnipromo-progress-track {
+height: 8px !important;
+background: #F3F4F6 !important;
+border-radius: 999px !important;
+overflow: hidden !important;
+position: relative !important;
+margin-bottom: 10px !important;
+box-shadow: inset 0 1px 2px rgba(0, 0, 0, 0.08) !important;
+}
+.omnipromo-progress-fill {
+height: 100% !important;
+background: linear-gradient(90deg, #D31E47 0%, #F59E0B 50%, #10B981 100%) !important;
+border-radius: 999px !important;
+transition: width 0.5s cubic-bezier(0.4, 0, 0.2, 1) !important;
+position: relative !important;
+}
+.omnipromo-progress-glow {
+position: absolute !important;
+right: 0 !important;
+top: 0 !important;
+bottom: 0 !important;
+width: 14px !important;
+background: #ffffff !important;
+opacity: 0.45 !important;
+filter: blur(2px) !important;
+}
+.omnipromo-milestone-points {
+display: flex !important;
+justify-content: space-between !important;
+align-items: flex-start !important;
+}
+.omnipromo-point {
+display: flex !important;
+flex-direction: column !important;
+align-items: center !important;
+gap: 4px !important;
+position: relative !important;
+flex: 1 !important;
+text-align: center !important;
+}
+.omnipromo-point-circle {
+width: 24px !important;
+height: 24px !important;
+border-radius: 50% !important;
+background: #ffffff !important;
+border: 2px solid #E5E7EB !important;
+color: #6B7280 !important;
+font-size: 11px !important;
+font-weight: 800 !important;
+display: flex !important;
+align-items: center !important;
+justify-content: center !important;
+transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
+box-shadow: 0 1px 3px rgba(0, 0, 0, 0.06) !important;
+}
+.omnipromo-point.active-target .omnipromo-point-circle {
+border-color: #D31E47 !important;
+color: #D31E47 !important;
+background: #FFF1F2 !important;
+box-shadow: 0 0 0 3px rgba(211, 30, 71, 0.15) !important;
+}
+.omnipromo-point.unlocked .omnipromo-point-circle {
+background: linear-gradient(135deg, #10B981 0%, #059669 100%) !important;
+border-color: #059669 !important;
+color: #ffffff !important;
+box-shadow: 0 0 0 3px rgba(16, 185, 129, 0.2) !important;
+}
+.omnipromo-point-label {
+font-size: 11px !important;
+color: #6B7280 !important;
+font-weight: 700 !important;
+transition: color 0.2s ease !important;
+}
+.omnipromo-pct-sub {
+color: #9CA3AF !important;
+font-weight: 600 !important;
+}
+.omnipromo-point.active-target .omnipromo-point-label {
+color: #D31E47 !important;
+font-weight: 800 !important;
+}
+.omnipromo-point.unlocked .omnipromo-point-label {
+color: #059669 !important;
+font-weight: 800 !important;
+}
+/* Milestone Voucher Cards */
+.omnipromo-milestone-cards {
+display: flex !important;
+flex-direction: column !important;
+gap: 8px !important;
+}
+.omnipromo-milestone-card {
+display: flex !important;
+align-items: center !important;
+justify-content: space-between !important;
+background: #ffffff !important;
+border: 1.5px solid #F3F4F6 !important;
+border-left: 4.5px solid #E5E7EB !important;
+border-radius: 12px !important;
+padding: 10px 14px !important;
+transition: all 0.25s cubic-bezier(0.4, 0, 0.2, 1) !important;
+position: relative !important;
+box-shadow: 0 1px 3px rgba(0, 0, 0, 0.03) !important;
+}
+.omnipromo-milestone-card:hover {
+transform: translateY(-1.5px) !important;
+box-shadow: 0 4px 12px rgba(0, 0, 0, 0.06) !important;
+}
+.omnipromo-milestone-card.active-target {
+border-color: #FECDD3 !important;
+border-left-color: #D31E47 !important;
+background: linear-gradient(135deg, #FFF9FA 0%, #ffffff 100%) !important;
+box-shadow: 0 2px 8px rgba(211, 30, 71, 0.08) !important;
+}
+.omnipromo-milestone-card.unlocked {
+border-color: #A7F3D0 !important;
+border-left-color: #10B981 !important;
+background: linear-gradient(135deg, #F0FDF4 0%, #ffffff 100%) !important;
+box-shadow: 0 2px 8px rgba(16, 185, 129, 0.08) !important;
+}
+.omnipromo-milestone-left {
+display: flex !important;
+align-items: center !important;
+gap: 11px !important;
+}
+.omnipromo-milestone-check {
+width: 24px !important;
+height: 24px !important;
+border-radius: 50% !important;
+background: #F9FAFB !important;
+border: 1.5px dashed #D1D5DB !important;
+color: #9CA3AF !important;
+font-size: 11px !important;
+display: flex !important;
+align-items: center !important;
+justify-content: center !important;
+font-weight: 800 !important;
+transition: all 0.2s ease !important;
+flex-shrink: 0 !important;
+}
+.omnipromo-milestone-card.active-target .omnipromo-milestone-check {
+background: #FFF1F2 !important;
+border: 1.5px solid #D31E47 !important;
+color: #D31E47 !important;
+box-shadow: 0 0 0 2px rgba(211, 30, 71, 0.15) !important;
+}
+.omnipromo-milestone-card.unlocked .omnipromo-milestone-check {
+background: linear-gradient(135deg, #10B981 0%, #059669 100%) !important;
+border: none !important;
+color: #ffffff !important;
+box-shadow: 0 2px 6px rgba(16, 185, 129, 0.3) !important;
+}
+.omnipromo-milestone-info {
+display: flex !important;
+flex-direction: column !important;
+gap: 2px !important;
+}
+.omnipromo-milestone-name {
+font-size: 13px !important;
+font-weight: 700 !important;
+color: #111827 !important;
+letter-spacing: -0.1px !important;
+}
+.omnipromo-milestone-card.active-target .omnipromo-milestone-name {
+color: #D31E47 !important;
+}
+.omnipromo-milestone-card.unlocked .omnipromo-milestone-name {
+color: #065F46 !important;
+}
+.omnipromo-milestone-sub {
+font-size: 11px !important;
+color: #6B7280 !important;
+font-weight: 500 !important;
+}
+.omnipromo-milestone-badge {
+background: #F9FAFB !important;
+color: #374151 !important;
+border: 1px solid #E5E7EB !important;
+font-size: 12px !important;
+font-weight: 800 !important;
+padding: 5px 12px !important;
+border-radius: 8px !important;
+display: flex !important;
+flex-direction: column !important;
+align-items: center !important;
+gap: 2px !important;
+flex-shrink: 0 !important;
+transition: all 0.2s ease !important;
+}
+.omnipromo-milestone-card.active-target .omnipromo-milestone-badge {
+background: linear-gradient(135deg, #FFF1F2 0%, #FFE4E6 100%) !important;
+color: #D31E47 !important;
+border: 1.5px dashed #FDA4AF !important;
+box-shadow: 0 2px 6px rgba(211, 30, 71, 0.12) !important;
+}
+.omnipromo-milestone-card.unlocked .omnipromo-milestone-badge {
+background: linear-gradient(135deg, #10B981 0%, #059669 100%) !important;
+color: #ffffff !important;
+border: none !important;
+box-shadow: 0 2px 8px rgba(16, 185, 129, 0.25) !important;
+}
+.omnipromo-best-tag {
+font-size: 8px !important;
+font-weight: 800 !important;
+color: #D31E47 !important;
+background: #FFE4E6 !important;
+padding: 1px 4px !important;
+border-radius: 4px !important;
+letter-spacing: 0.4px !important;
+text-transform: uppercase !important;
+}
+.omnipromo-milestone-card.unlocked .omnipromo-best-tag {
+background: rgba(255, 255, 255, 0.25) !important;
+color: #ffffff !important;
+}
 </style>
-
 <script>
-  (function () {
-    function formatRp(val) {
-      return 'Rp ' + Number(val).toLocaleString('id-ID');
-    }
-
-    // Default or dynamic milestones
-    var milestonesData = [
-      { id: 1, target: 500000, discount: '10%', name: 'Rp 500.000', label: 'Rp 500rb', isBest: false },
-      { id: 2, target: 1000000, discount: '20%', name: 'Rp 1.000.000', label: 'Rp 1jt', isBest: true }
-    ];
-
-    {% if milestones_raw and milestones_raw != blank %}
-      try {
-        var parsed = {{ milestones_raw | json }};
-        if (typeof parsed === 'string') parsed = JSON.parse(parsed);
-        if (Array.isArray(parsed) && parsed.length > 0) {
-          var sorted = parsed.slice().sort(function(a, b) {
-            var valA = Number(a.minAmount || a.min || a.target || 0);
-            var valB = Number(b.minAmount || b.min || b.target || 0);
-            return valA - valB;
-          });
-
-          milestonesData = sorted.map(function(item, idx) {
-            var minVal = Number(item.minAmount || item.min || item.target || 500000);
-            var discVal = String(item.discountVal || item.discount || item.percent || 10).replace('%', '') + '%';
-            var shortLabel = minVal >= 1000000 ? 'Rp ' + (minVal / 1000000) + 'jt' : 'Rp ' + (minVal / 1000) + 'rb';
-            return {
-              id: idx + 1,
-              target: minVal,
-              discount: discVal,
-              name: formatRp(minVal),
-              label: shortLabel,
-              isBest: idx === sorted.length - 1
-            };
-          });
-        }
-      } catch (e) {
-        console.warn('Could not parse custom.discount_milestones, using defaults', e);
-      }
-    {% endif %}
-
-    function renderMilestonesUI() {
-      var pointsEl = document.getElementById('omnipromo-combined-points');
-      var cardsEl = document.getElementById('omnipromo-combined-cards');
-      if (!pointsEl || !cardsEl) return;
-
-      pointsEl.innerHTML = '';
-      cardsEl.innerHTML = '';
-
-      milestonesData.forEach(function (m) {
-        // Point
-        var pt = document.createElement('div');
-        pt.className = 'omnipromo-point';
-        pt.id = 'omnipromo-pt-' + m.id;
-        pt.setAttribute('data-target', m.target);
-        pt.innerHTML = '<div class="omnipromo-point-circle">' + m.id + '</div>' +
-          '<span class="omnipromo-point-label">' + m.label + ' <span class="omnipromo-pct-sub">(' + m.discount + ')</span></span>';
-        pointsEl.appendChild(pt);
-
-        // Card
-        var card = document.createElement('div');
-        card.className = 'omnipromo-milestone-card';
-        card.id = 'omnipromo-card-' + m.id;
-        card.setAttribute('data-min', m.target);
-
-        var bestTagHtml = m.isBest ? '<span class="omnipromo-best-tag">BEST VALUE</span>' : '';
-
-        card.innerHTML = '<div class="omnipromo-milestone-left">' +
-          '<div class="omnipromo-milestone-check">' +
-            '<span class="omnipromo-check-icon">✓</span>' +
-          '</div>' +
-          '<div class="omnipromo-milestone-info">' +
-            '<div class="omnipromo-milestone-name">Belanja Min. ' + m.name + '</div>' +
-            '<div class="omnipromo-milestone-sub">Dapatkan diskon langsung ' + m.discount + '</div>' +
-          '</div>' +
-        '</div>' +
-        '<div class="omnipromo-milestone-badge">' +
-          '<span class="omnipromo-badge-val">' + m.discount + ' OFF</span>' +
-          bestTagHtml +
-        '</div>';
-        cardsEl.appendChild(card);
-      });
-    }
-
-    function updateCombinedProgress() {
-      fetch('/cart.js')
-        .then(function (res) { return res.json(); })
-        .then(function (cart) {
-          // cart.total_price is in cents
-          var cartTotal = Math.round((cart.total_price || 0) / 100);
-          var statusEl = document.getElementById('omnipromo-combined-status');
-          var progressBar = document.getElementById('omnipromo-progress-bar');
-          if (!statusEl || !progressBar) return;
-
-          var maxGoal = milestonesData[milestonesData.length - 1].target;
-          var pct = Math.min(Math.round((cartTotal / maxGoal) * 100), 100);
-          progressBar.style.width = pct + '%';
-
-          var unlockedCount = 0;
-          var nextMilestone = null;
-
-          milestonesData.forEach(function (m) {
-            var pt = document.getElementById('omnipromo-pt-' + m.id);
-            var card = document.getElementById('omnipromo-card-' + m.id);
-            if (cartTotal >= m.target) {
-              unlockedCount++;
-              if (pt) {
-                pt.classList.add('unlocked');
-                pt.classList.remove('active-target');
-              }
-              if (card) {
-                card.classList.add('unlocked');
-                card.classList.remove('active-target');
-                var checkIcon = card.querySelector('.omnipromo-check-icon');
-                if (checkIcon) checkIcon.textContent = '✓';
-              }
-            } else {
-              if (pt) {
-                pt.classList.remove('unlocked');
-              }
-              if (card) {
-                card.classList.remove('unlocked');
-              }
-              if (!nextMilestone) {
-                nextMilestone = m;
-                if (pt) pt.classList.add('active-target');
-                if (card) card.classList.add('active-target');
-              } else {
-                if (pt) pt.classList.remove('active-target');
-                if (card) card.classList.remove('active-target');
-              }
-            }
-          });
-
-          var formattedTotal = formatRp(cartTotal);
-          var statusTextEl = statusEl.querySelector('.omnipromo-status-text') || statusEl;
-
-          if (unlockedCount === milestonesData.length) {
-            var topDisc = milestonesData[milestonesData.length - 1].discount;
-            statusTextEl.innerHTML = '🎉 <strong>Luar biasa!</strong> Kamu telah membuka <strong>Diskon Maksimal ' + topDisc + '</strong> untuk pesananmu!';
-          } else if (nextMilestone) {
-            var diff = formatRp(nextMilestone.target - cartTotal);
-            if (unlockedCount > 0) {
-              var currentDisc = milestonesData[unlockedCount - 1].discount;
-              statusTextEl.innerHTML = '🎉 Diskon <strong>' + currentDisc + '</strong> aktif! Tambah <strong>' + diff + '</strong> lagi untuk membuka <strong>' + nextMilestone.discount + ' OFF</strong>!';
-            } else {
-              statusTextEl.innerHTML = 'Total keranjang: <strong>' + formattedTotal + '</strong>. Belanja <strong>' + diff + '</strong> lagi untuk membuka <strong>' + nextMilestone.discount + ' OFF</strong>!';
-            }
-          }
-        })
-        .catch(function (e) {
-          console.error('Error fetching cart for combined discount:', e);
-        });
-    }
-
-    document.addEventListener('DOMContentLoaded', function () {
-      renderMilestonesUI();
-      updateCombinedProgress();
-    });
-    document.addEventListener('cart:updated', updateCombinedProgress);
-    document.addEventListener('cart:refresh', updateCombinedProgress);
-  })();
+(function () {
+function formatRp(val) {
+return 'Rp ' + Number(val).toLocaleString('id-ID');
+}
+// Default or dynamic milestones
+var milestonesData = [
+{ id: 1, target: 500000, discount: '10%', name: 'Rp 500.000', label: 'Rp 500rb', isBest: false },
+{ id: 2, target: 1000000, discount: '20%', name: 'Rp 1.000.000', label: 'Rp 1jt', isBest: true }
+];
+{% if milestones_raw and milestones_raw != blank %}
+try {
+var parsed = {{ milestones_raw | json }};
+if (typeof parsed === 'string') parsed = JSON.parse(parsed);
+if (Array.isArray(parsed) && parsed.length > 0) {
+var sorted = parsed.slice().sort(function(a, b) {
+var valA = Number(a.minAmount || a.min || a.target || 0);
+var valB = Number(b.minAmount || b.min || b.target || 0);
+return valA - valB;
+});
+milestonesData = sorted.map(function(item, idx) {
+var minVal = Number(item.minAmount || item.min || item.target || 500000);
+var discVal = String(item.discountVal || item.discount || item.percent || 10).replace('%', '') + '%';
+var shortLabel = minVal >= 1000000 ? 'Rp ' + (minVal / 1000000) + 'jt' : 'Rp ' + (minVal / 1000) + 'rb';
+return {
+id: idx + 1,
+target: minVal,
+discount: discVal,
+name: formatRp(minVal),
+label: shortLabel,
+isBest: idx === sorted.length - 1
+};
+});
+}
+} catch (e) {
+console.warn('Could not parse custom.discount_milestones, using defaults', e);
+}
+{% endif %}
+function renderMilestonesUI() {
+var pointsEl = document.getElementById('omnipromo-combined-points');
+var cardsEl = document.getElementById('omnipromo-combined-cards');
+if (!pointsEl || !cardsEl) return;
+pointsEl.innerHTML = '';
+cardsEl.innerHTML = '';
+milestonesData.forEach(function (m) {
+// Point
+var pt = document.createElement('div');
+pt.className = 'omnipromo-point';
+pt.id = 'omnipromo-pt-' + m.id;
+pt.setAttribute('data-target', m.target);
+pt.innerHTML = '<div class="omnipromo-point-circle">' + m.id + '</div>' +
+'<span class="omnipromo-point-label">' + m.label + ' <span class="omnipromo-pct-sub">(' + m.discount + ')</span></span>';
+pointsEl.appendChild(pt);
+// Card
+var card = document.createElement('div');
+card.className = 'omnipromo-milestone-card';
+card.id = 'omnipromo-card-' + m.id;
+card.setAttribute('data-min', m.target);
+var bestTagHtml = m.isBest ? '<span class="omnipromo-best-tag">BEST VALUE</span>' : '';
+card.innerHTML = '<div class="omnipromo-milestone-left">' +
+'<div class="omnipromo-milestone-check">' +
+'<span class="omnipromo-check-icon">✓</span>' +
+'</div>' +
+'<div class="omnipromo-milestone-info">' +
+'<div class="omnipromo-milestone-name">Belanja Min. ' + m.name + '</div>' +
+'<div class="omnipromo-milestone-sub">Dapatkan diskon langsung ' + m.discount + '</div>' +
+'</div>' +
+'</div>' +
+'<div class="omnipromo-milestone-badge">' +
+'<span class="omnipromo-badge-val">' + m.discount + ' OFF</span>' +
+bestTagHtml +
+'</div>';
+cardsEl.appendChild(card);
+});
+}
+function updateCombinedProgress() {
+fetch('/cart.js')
+.then(function (res) { return res.json(); })
+.then(function (cart) {
+// cart.total_price is in cents
+var cartTotal = Math.round((cart.total_price || 0) / 100);
+var statusEl = document.getElementById('omnipromo-combined-status');
+var progressBar = document.getElementById('omnipromo-progress-bar');
+if (!statusEl || !progressBar) return;
+var maxGoal = milestonesData[milestonesData.length - 1].target;
+var pct = Math.min(Math.round((cartTotal / maxGoal) * 100), 100);
+progressBar.style.width = pct + '%';
+var unlockedCount = 0;
+var nextMilestone = null;
+milestonesData.forEach(function (m) {
+var pt = document.getElementById('omnipromo-pt-' + m.id);
+var card = document.getElementById('omnipromo-card-' + m.id);
+if (cartTotal >= m.target) {
+unlockedCount++;
+if (pt) {
+pt.classList.add('unlocked');
+pt.classList.remove('active-target');
+}
+if (card) {
+card.classList.add('unlocked');
+card.classList.remove('active-target');
+var checkIcon = card.querySelector('.omnipromo-check-icon');
+if (checkIcon) checkIcon.textContent = '✓';
+}
+} else {
+if (pt) {
+pt.classList.remove('unlocked');
+}
+if (card) {
+card.classList.remove('unlocked');
+}
+if (!nextMilestone) {
+nextMilestone = m;
+if (pt) pt.classList.add('active-target');
+if (card) card.classList.add('active-target');
+} else {
+if (pt) pt.classList.remove('active-target');
+if (card) card.classList.remove('active-target');
+}
+}
+});
+var formattedTotal = formatRp(cartTotal);
+var statusTextEl = statusEl.querySelector('.omnipromo-status-text') || statusEl;
+if (unlockedCount === milestonesData.length) {
+var topDisc = milestonesData[milestonesData.length - 1].discount;
+statusTextEl.innerHTML = '🎉 <strong>Luar biasa!</strong> Kamu telah membuka <strong>Diskon Maksimal ' + topDisc + '</strong> untuk pesananmu!';
+} else if (nextMilestone) {
+var diff = formatRp(nextMilestone.target - cartTotal);
+if (unlockedCount > 0) {
+var currentDisc = milestonesData[unlockedCount - 1].discount;
+statusTextEl.innerHTML = '🎉 Diskon <strong>' + currentDisc + '</strong> aktif! Tambah <strong>' + diff + '</strong> lagi untuk membuka <strong>' + nextMilestone.discount + ' OFF</strong>!';
+} else {
+statusTextEl.innerHTML = 'Total keranjang: <strong>' + formattedTotal + '</strong>. Belanja <strong>' + diff + '</strong> lagi untuk membuka <strong>' + nextMilestone.discount + ' OFF</strong>!';
+}
+}
+})
+.catch(function (e) {
+console.error('Error fetching cart for combined discount:', e);
+});
+}
+document.addEventListener('DOMContentLoaded', function () {
+renderMilestonesUI();
+updateCombinedProgress();
+});
+document.addEventListener('cart:updated', updateCombinedProgress);
+document.addEventListener('cart:refresh', updateCombinedProgress);
+})();
 </script>
