@@ -918,61 +918,71 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
       console.warn("Could not write omnipromo-discounts.json:", err.message);
     }
 
-    // Run heavy per-product tag & metafield reconciliation in background so UI responds in <1s
-    // (Shop global metafields & local theme assets/snippets above are already updated synchronously)
-    (async () => {
-      try {
-        const allProducts = [];
-        let hasNextPage = true;
-        let cursor = null;
-        let pageCount = 0;
-        while (hasNextPage && pageCount < 10) {
-          pageCount++;
-          const prodRes = await admin.graphql(
-            `#graphql
-              query GetAllProductsForReconcile($cursor: String) {
-                products(first: 250, after: $cursor) {
-                  pageInfo {
-                    hasNextPage
-                    endCursor
-                  }
-                  nodes {
-                    id
-                    title
-                    tags
+    // Diff-based per-product tag & metafield reconciliation (awaited so Draft/Deactivate updates immediately)
+    try {
+      const allProducts = [];
+      let hasNextPage = true;
+      let cursor = null;
+      let pageCount = 0;
+      while (hasNextPage && pageCount < 10) {
+        pageCount++;
+        const prodRes = await admin.graphql(
+          `#graphql
+            query GetAllProductsForReconcile($cursor: String) {
+              products(first: 250, after: $cursor) {
+                pageInfo {
+                  hasNextPage
+                  endCursor
+                }
+                nodes {
+                  id
+                  title
+                  tags
+                  metafields(first: 10, namespace: "custom") {
+                    nodes {
+                      key
+                      value
+                    }
                   }
                 }
               }
-            `,
-            { variables: { cursor } }
-          );
-          const prodJson = await prodRes.json();
-          const pageNodes = prodJson.data?.products?.nodes || [];
-          allProducts.push(...pageNodes);
-          hasNextPage = Boolean(prodJson.data?.products?.pageInfo?.hasNextPage);
-          cursor = prodJson.data?.products?.pageInfo?.endCursor || null;
+            }
+          `,
+          { variables: { cursor } }
+        );
+        const prodJson = await prodRes.json();
+        const pageNodes = prodJson.data?.products?.nodes || [];
+        allProducts.push(...pageNodes);
+        hasNextPage = Boolean(prodJson.data?.products?.pageInfo?.hasNextPage);
+        cursor = prodJson.data?.products?.pageInfo?.endCursor || null;
+      }
+
+      const metafieldsToSet = [];
+      const staleTagOps = [];
+
+      for (const p of allProducts) {
+        const pGid = p.id;
+        const numericId = pGid.split("/").pop();
+        const tags = p.tags || [];
+        const existingMeta = {};
+        for (const m of p.metafields?.nodes || []) {
+          if (m?.key) existingMeta[m.key] = String(m.value ?? "");
         }
 
-        const metafieldsToSet = [];
+        // Reconcile tags: Remove stale tiered/combined tags if no active discount applies
+        const tagsToRemove = [];
+        if (tags.includes("tiered-discount") && !activeTieredProductGids.has(pGid)) {
+          tagsToRemove.push("tiered-discount");
+        }
+        if (tags.includes("combined-discount") && !activeCombinedProductGids.has(pGid)) {
+          tagsToRemove.push("combined-discount");
+        }
+        if (tags.includes("spend-save") && !activeCombinedProductGids.has(pGid)) {
+          tagsToRemove.push("spend-save");
+        }
 
-        for (const p of allProducts) {
-          const pGid = p.id;
-          const numericId = pGid.split("/").pop();
-          const tags = p.tags || [];
-
-          // Reconcile tags: Remove stale tiered/combined tags if no active discount applies
-          const tagsToRemove = [];
-          if (tags.includes("tiered-discount") && !activeTieredProductGids.has(pGid)) {
-            tagsToRemove.push("tiered-discount");
-          }
-          if (tags.includes("combined-discount") && !activeCombinedProductGids.has(pGid)) {
-            tagsToRemove.push("combined-discount");
-          }
-          if (tags.includes("spend-save") && !activeCombinedProductGids.has(pGid)) {
-            tagsToRemove.push("spend-save");
-          }
-
-          if (tagsToRemove.length > 0) {
+        if (tagsToRemove.length > 0) {
+          staleTagOps.push(
             admin.graphql(
               `#graphql
                 mutation RemoveStaleTags($id: ID!, $tags: [String!]!) {
@@ -982,116 +992,125 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
                 }
               `,
               { variables: { id: pGid, tags: tagsToRemove } }
-            ).catch((e) => console.warn("RemoveStaleTags error:", e.message));
-          }
-
-          // Reconcile metafields
-          const specificData = productDiscountMap[numericId];
-          if (specificData) {
-            const extraFreeGifts = globalFreeGifts.filter(
-              (gf) => gf.getHandle !== specificData.handle && !specificData.discounts.some((d) => d.title === gf.title)
-            );
-            const mergedDiscounts = [...specificData.discounts, ...extraFreeGifts];
-            let resolvedType = specificData.promoType;
-            if (mergedDiscounts.some((d) => d.promoType === "tiered")) {
-              resolvedType = "tiered";
-            } else if (mergedDiscounts.some((d) => d.promoType === "combined")) {
-              resolvedType = "combined";
-            }
-            metafieldsToSet.push(
-              { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(specificData.percent) },
-              { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: specificData.minRequirement || "Tanpa minimal" },
-              { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: resolvedType },
-              { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: specificData.title },
-              { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
-              { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(mergedDiscounts) }
-            );
-          } else if (primaryGlobal) {
-            const mergedGlobalList = [...globalDiscounts, ...globalFreeGifts];
-            metafieldsToSet.push(
-              { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(primaryGlobal.percent) },
-              { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: primaryGlobal.minRequirement || "Tanpa minimal" },
-              { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: primaryGlobal.promoType || "order" },
-              { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: primaryGlobal.title },
-              { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
-              { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(mergedGlobalList) }
-            );
-          } else if (globalFreeGifts.length > 0) {
-            const primaryFreeGift = globalFreeGifts[0];
-            metafieldsToSet.push(
-              { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(primaryFreeGift.percent) },
-              { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: primaryFreeGift.minRequirement || "Tanpa minimal" },
-              { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: "free_gift" },
-              { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: primaryFreeGift.title },
-              { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
-              { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(globalFreeGifts) }
-            );
-          } else {
-            // No discounts active
-            metafieldsToSet.push(
-              { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: "0" },
-              { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: "-" },
-              { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: "none" },
-              { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: "-" },
-              { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "disabled" },
-              { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: "[]" }
-            );
-          }
+            ).catch((e) => console.warn("RemoveStaleTags error:", e.message))
+          );
         }
 
-        if (metafieldsToSet.length > 0) {
-          const setMutation = `#graphql
-            mutation SetMetafields($metafields: [MetafieldsSetInput!]!) {
-              metafieldsSet(metafields: $metafields) {
-                metafields {
-                  id
-                  key
-                  value
-                }
-                userErrors {
-                  field
-                  message
-                }
-              }
-            }
-          `;
-
-          const chunks = [];
-          for (let i = 0; i < metafieldsToSet.length; i += 25) {
-            chunks.push(metafieldsToSet.slice(i, i + 25));
+        let desiredEntries = [];
+        const specificData = productDiscountMap[numericId];
+        if (specificData) {
+          const extraFreeGifts = globalFreeGifts.filter(
+            (gf) => gf.getHandle !== specificData.handle && !specificData.discounts.some((d) => d.title === gf.title)
+          );
+          const mergedDiscounts = [...specificData.discounts, ...extraFreeGifts];
+          let resolvedType = specificData.promoType;
+          if (mergedDiscounts.some((d) => d.promoType === "tiered")) {
+            resolvedType = "tiered";
+          } else if (mergedDiscounts.some((d) => d.promoType === "combined")) {
+            resolvedType = "combined";
           }
-          const runChunkWithRetry = async (chunk, attempt = 1) => {
-            try {
-              const r = await admin.graphql(setMutation, { variables: { metafields: chunk } });
-              const rJson = await r.json();
-              const throttled = (rJson.errors || []).some((err) => err?.extensions?.code === "THROTTLED");
-              if (throttled && attempt < 4) {
-                await new Promise((res) => setTimeout(res, 600 * attempt));
-                return runChunkWithRetry(chunk, attempt + 1);
-              }
-              if (rJson.errors?.length) {
-                console.warn("metafieldsSet graphql errors:", rJson.errors.map((e) => e.message).join("; "));
-              }
-              if (rJson.data?.metafieldsSet?.userErrors?.length) {
-                console.warn("metafieldsSet userErrors:", rJson.data.metafieldsSet.userErrors);
-              }
-            } catch (e) {
-              if (attempt < 3) {
-                await new Promise((res) => setTimeout(res, 500 * attempt));
-                return runChunkWithRetry(chunk, attempt + 1);
-              }
-              console.warn("metafieldsSet batch error:", e.message);
-            }
-          };
-          for (let i = 0; i < chunks.length; i += 4) {
-            const parallelBatch = chunks.slice(i, i + 4);
-            await Promise.all(parallelBatch.map((chunk) => runChunkWithRetry(chunk)));
+          desiredEntries = [
+            { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(specificData.percent) },
+            { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: specificData.minRequirement || "Tanpa minimal" },
+            { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: resolvedType },
+            { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: specificData.title },
+            { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
+            { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(mergedDiscounts) },
+          ];
+        } else if (primaryGlobal) {
+          const mergedGlobalList = [...globalDiscounts, ...globalFreeGifts];
+          desiredEntries = [
+            { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(primaryGlobal.percent) },
+            { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: primaryGlobal.minRequirement || "Tanpa minimal" },
+            { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: primaryGlobal.promoType || "order" },
+            { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: primaryGlobal.title },
+            { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
+            { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(mergedGlobalList) },
+          ];
+        } else if (globalFreeGifts.length > 0) {
+          const primaryFreeGift = globalFreeGifts[0];
+          desiredEntries = [
+            { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(primaryFreeGift.percent) },
+            { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: primaryFreeGift.minRequirement || "Tanpa minimal" },
+            { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: "free_gift" },
+            { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: primaryFreeGift.title },
+            { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
+            { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(globalFreeGifts) },
+          ];
+        } else {
+          desiredEntries = [
+            { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: "0" },
+            { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: "-" },
+            { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: "none" },
+            { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: "-" },
+            { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "disabled" },
+            { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: "[]" },
+          ];
+        }
+
+        for (const entry of desiredEntries) {
+          if (existingMeta[entry.key] !== entry.value) {
+            metafieldsToSet.push(entry);
           }
         }
-      } catch (bgReconcileErr) {
-        console.warn("Background product metafield reconcile warning:", bgReconcileErr.message);
       }
-    })();
+
+      if (staleTagOps.length > 0) {
+        await Promise.all(staleTagOps);
+      }
+
+      if (metafieldsToSet.length > 0) {
+        const setMutation = `#graphql
+          mutation SetMetafields($metafields: [MetafieldsSetInput!]!) {
+            metafieldsSet(metafields: $metafields) {
+              metafields {
+                id
+                key
+                value
+              }
+              userErrors {
+                field
+                message
+              }
+            }
+          }
+        `;
+
+        const chunks = [];
+        for (let i = 0; i < metafieldsToSet.length; i += 25) {
+          chunks.push(metafieldsToSet.slice(i, i + 25));
+        }
+        const runChunkWithRetry = async (chunk, attempt = 1) => {
+          try {
+            const r = await admin.graphql(setMutation, { variables: { metafields: chunk } });
+            const rJson = await r.json();
+            const throttled = (rJson.errors || []).some((err) => err?.extensions?.code === "THROTTLED");
+            if (throttled && attempt < 4) {
+              await new Promise((res) => setTimeout(res, 600 * attempt));
+              return runChunkWithRetry(chunk, attempt + 1);
+            }
+            if (rJson.errors?.length) {
+              console.warn("metafieldsSet graphql errors:", rJson.errors.map((e) => e.message).join("; "));
+            }
+            if (rJson.data?.metafieldsSet?.userErrors?.length) {
+              console.warn("metafieldsSet userErrors:", rJson.data.metafieldsSet.userErrors);
+            }
+          } catch (e) {
+            if (attempt < 3) {
+              await new Promise((res) => setTimeout(res, 500 * attempt));
+              return runChunkWithRetry(chunk, attempt + 1);
+            }
+            console.warn("metafieldsSet batch error:", e.message);
+          }
+        };
+        for (let i = 0; i < chunks.length; i += 4) {
+          const parallelBatch = chunks.slice(i, i + 4);
+          await Promise.all(parallelBatch.map((chunk) => runChunkWithRetry(chunk)));
+        }
+      }
+    } catch (reconcileErr) {
+      console.warn("Product metafield reconcile warning:", reconcileErr.message);
+    }
   } catch (syncErr) {
     console.error("syncAllDiscountsToStorefront error:", syncErr);
   }

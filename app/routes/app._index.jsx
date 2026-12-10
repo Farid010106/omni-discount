@@ -1053,9 +1053,9 @@ export const action = async ({ request }) => {
         if (userErrors.length > 0) {
           return { error: userErrors[0].message };
         }
-        // Sync storefront in background immediately after Shopify mutation so UI responds in <350ms
+        // Sync storefront synchronously (diffed so only changed metafields are written)
         const nextShopifyStatus = isCurrentlyActive ? "EXPIRED" : "ACTIVE";
-        syncAllDiscountsToStorefront(admin, null, null, { id, status: nextShopifyStatus }).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+        await syncAllDiscountsToStorefront(admin, null, null, { id, status: nextShopifyStatus }).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
         return { success: true, actionType, id, newStatus: nextShopifyStatus, result: json };
       } catch (togErr) {
         return { error: togErr.message };
@@ -1161,8 +1161,8 @@ export const action = async ({ request }) => {
         console.warn("Could not write omnipromo-discounts.json for test/live toggle:", err.message);
       }
 
-      // Sync storefront in background so live/test toggle completes in <350ms
-      syncAllDiscountsToStorefront(admin, null, { id: discountId, mode }).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+      // Sync storefront synchronously (diffed so only changed metafields are written)
+      await syncAllDiscountsToStorefront(admin, null, { id: discountId, mode }).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
 
       return { success: true, actionType, mode, discountId };
     }
