@@ -7,7 +7,10 @@ Ultra-Premium High-Converting Design
 assign current_variant = variant | default: product.selected_or_first_available_variant
 assign base_price = current_variant.price
 assign cart_total = cart.total_price | default: 0
-assign discount_title = product.metafields.custom.discount_title.value | default: global_title | default: shop.metafields.custom.global_promo_title.value | default: 'Spend More, Save More'
+assign discount_title = combined_title | default: product.metafields.custom.discount_title.value | default: global_title | default: shop.metafields.custom.global_promo_title.value | default: 'Spend More, Save More'
+if discount_title contains 'Tiered' or discount_title contains 'Beli Banyak'
+assign discount_title = combined_title | default: global_title | default: 'Combined Milestone Promo'
+endif
 assign milestones_raw = product.metafields.custom.discount_milestones.value | default: shop.metafields.custom.global_milestones.value
 assign display_cfg = shop.metafields.omnipromo.display_config.value
 assign combined_cfg_badge = ''

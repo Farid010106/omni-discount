@@ -439,9 +439,22 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
     const codeDiscounts = json.data?.codeDiscountNodes?.nodes || [];
 
     if (optimisticDiscount && optimisticDiscount.id) {
-      const exists = discounts.some((d) => d.id === optimisticDiscount.id);
-      if (!exists) {
+      const idx = discounts.findIndex((d) => d.id === optimisticDiscount.id);
+      if (idx === -1) {
         discounts.unshift(optimisticDiscount);
+      } else if (
+        discounts[idx]?.automaticDiscount?.status === "SCHEDULED" &&
+        optimisticDiscount.automaticDiscount?.status === "ACTIVE"
+      ) {
+        discounts[idx] = {
+          ...discounts[idx],
+          ...optimisticDiscount,
+          automaticDiscount: {
+            ...discounts[idx].automaticDiscount,
+            ...optimisticDiscount.automaticDiscount,
+            status: "ACTIVE",
+          },
+        };
       }
     }
 

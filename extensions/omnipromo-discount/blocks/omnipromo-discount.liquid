@@ -147,6 +147,8 @@ if is_this_bxgy == false
 if d_type == 'combined' or d_title contains 'combined' or d_title contains 'milestone'
 assign is_this_combined = true
 assign show_combined_promo = true
+assign combined_promo_percent = disc_pct
+assign combined_promo_title = disc.title
 endif
 endif
 if is_this_bxgy == false and is_this_tiered == false and is_this_combined == false
@@ -712,7 +714,7 @@ bg.innerHTML = '<svg width="18" height="18" viewBox="0 0 24 24" fill="none" stro
 {%- comment -%} 3. COMBINED MILESTONE WIDGET {%- endcomment -%}
 {%- if show_combined_promo -%}
 <div class="omnipromo-stack-section omnipromo-stack--combined">
-{% render 'omnipromo-combined-discount', product: product, variant: current_variant, global_title: 'Combined Milestone Promo American Touristers', global_percent: 20 %}
+{% render 'omnipromo-combined-discount', product: product, variant: current_variant, combined_title: combined_promo_title, combined_percent: combined_promo_percent, global_title: 'Combined Milestone Promo American Tourister', global_percent: 20 %}
 </div>
 {%- endif -%}
 </div>
