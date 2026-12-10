@@ -15,7 +15,7 @@ export function buildBxgyData(disc, node, isAuto = true) {
   let cfg = null;
   try {
     cfg = node?.bxgyValueMeta?.value ? JSON.parse(node.bxgyValueMeta.value) : null;
-  } catch (e) {
+  } catch {
     /* ignore malformed JSON */
   }
   const effectAmt = disc?.customerGets?.value?.effect?.amount?.amount;
@@ -50,7 +50,7 @@ export function formatDiscountDisplayValues(disc, node, isBxgyNode, rawTitle) {
     let parsedBxgyCfg = null;
     try {
       parsedBxgyCfg = node.bxgyValueMeta?.value ? JSON.parse(node.bxgyValueMeta.value) : null;
-    } catch (e) {
+    } catch {
       /* ignore malformed JSON */
     }
     const bxgyEffectAmt = disc.customerGets?.value?.effect?.amount?.amount;

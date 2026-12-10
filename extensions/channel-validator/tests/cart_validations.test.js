@@ -1,6 +1,9 @@
 import { describe, it, expect } from "vitest";
 import { cartValidationsGenerateRun } from "../src/cart_validations_generate_run.js";
 
+/** @type {import("../generated/api").DiscountApplicationTarget} */
+const LINE_ITEM_TARGET = /** @type {any} */ ("LINE_ITEM");
+
 describe("Channel Validator Cart Validation Tests", () => {
   it("blocks mobile voucher when shopper is on web/desktop", () => {
     const input = {
@@ -9,7 +12,7 @@ describe("Channel Validator Cart Validation Tests", () => {
         buyerIdentity: { customer: { hasAnyTag: false } },
         discountApplications: [
           {
-            targetType: "LINE_ITEM",
+            targetType: LINE_ITEM_TARGET,
             metafield: { value: "mobile" },
           },
         ],
@@ -28,7 +31,7 @@ describe("Channel Validator Cart Validation Tests", () => {
         buyerIdentity: { customer: { hasAnyTag: true } },
         discountApplications: [
           {
-            targetType: "LINE_ITEM",
+            targetType: LINE_ITEM_TARGET,
             metafield: { value: "web" },
           },
         ],
@@ -47,7 +50,7 @@ describe("Channel Validator Cart Validation Tests", () => {
         buyerIdentity: { customer: { hasAnyTag: true } },
         discountApplications: [
           {
-            targetType: "LINE_ITEM",
+            targetType: LINE_ITEM_TARGET,
             metafield: { value: "mobile" },
           },
         ],
@@ -65,7 +68,7 @@ describe("Channel Validator Cart Validation Tests", () => {
         buyerIdentity: { customer: { hasAnyTag: false } },
         discountApplications: [
           {
-            targetType: "LINE_ITEM",
+            targetType: LINE_ITEM_TARGET,
             metafield: { value: "web" },
           },
         ],
@@ -83,7 +86,7 @@ describe("Channel Validator Cart Validation Tests", () => {
         buyerIdentity: null,
         discountApplications: [
           {
-            targetType: "LINE_ITEM",
+            targetType: LINE_ITEM_TARGET,
             metafield: { value: "all" },
           },
         ],
@@ -97,7 +100,7 @@ describe("Channel Validator Cart Validation Tests", () => {
         buyerIdentity: { customer: { hasAnyTag: true } },
         discountApplications: [
           {
-            targetType: "LINE_ITEM",
+            targetType: LINE_ITEM_TARGET,
             metafield: { value: "all" },
           },
         ],
