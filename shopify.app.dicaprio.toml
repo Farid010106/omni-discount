@@ -42,3 +42,6 @@ redirect_urls = [
   "https://omni-discount-production.up.railway.app/auth/callback",
   "https://omni-discount-production.up.railway.app/api/auth"
 ]
+
+[network_access]
+allowed_sources = [ ]

@@ -42,3 +42,6 @@ redirect_urls = [
 
 [legal_compliance]
 buyer_privacy_policy_url = "https://omni-discount-production.up.railway.app/privacy"
+
+[network_access]
+allowed_sources = [ ]
