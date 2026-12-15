@@ -18,9 +18,9 @@ export default function App() {
   return (
     <div className={styles.index}>
       <div className={styles.content}>
-        <h1 className={styles.heading}>A short heading about [your app]</h1>
+        <h1 className={styles.heading}>OmniPromo Discounts</h1>
         <p className={styles.text}>
-          A tagline about [your app] that describes your value proposition.
+          Channel-aware Shopify promotions: Tiered volume discounts, Free Gifts, BOGO, and Checkout Validation rules.
         </p>
         {showForm && (
           <Form className={styles.form} method="post" action="/auth/login">
@@ -36,16 +36,14 @@ export default function App() {
         )}
         <ul className={styles.list}>
           <li>
-            <strong>Product feature</strong>. Some detail about your feature and
-            its benefit to your customer.
+            <strong>Tiered &amp; Combined Discounts</strong>. Encourage higher cart values with automatic quantity-break and spend-milestone offers.
           </li>
           <li>
-            <strong>Product feature</strong>. Some detail about your feature and
-            its benefit to your customer.
+            <strong>Free Gift &amp; BOGO Automation</strong>. Unlock and auto-add promotional gifts on product pages, cart drawers, and Shopify Plus checkouts.
           </li>
           <li>
-            <strong>Product feature</strong>. Some detail about your feature and
-            its benefit to your customer.
+            <strong>Channel Validation &amp; Analytics</strong>. Enforce Web vs. Mobile App voucher rules via Shopify Functions and track redemptions in real time.{" "}
+            <a href="/privacy">Privacy Policy</a>
           </li>
         </ul>
       </div>

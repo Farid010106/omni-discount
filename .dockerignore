@@ -1,3 +1,12 @@
 .cache
+.react-router
+.shopify
 build
 node_modules
+extensions/*/dist
+prisma/dev.sqlite
+prisma/dev.sqlite-journal
+database.sqlite
+.env
+.env.*
+!.env.example
