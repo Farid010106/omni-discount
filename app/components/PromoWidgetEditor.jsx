@@ -820,7 +820,7 @@ export function PromoWidgetEditor(props) {
                                 <span style={{ fontWeight: 600, color: "#10b981" }}>In Stock</span>
                               </div>
                               <div style={{ fontSize: "16px", fontWeight: 800, color: "#0f172a", lineHeight: 1.2 }}>
-                                American Tourister Curio Spinner 69cm
+                                Featured Store Product
                               </div>
 
                               {/* Color Swatches */}
@@ -1118,7 +1118,7 @@ export function PromoWidgetEditor(props) {
                                               🔥
                                             </div>
                                             <div>
-                                              <div style={{ fontSize: "9.5px", fontWeight: 800, color: combHex, letterSpacing: "0.4px" }}>AMERICAN TOURISTER EXCLUSIVE</div>
+                                              <div style={{ fontSize: "9.5px", fontWeight: 800, color: combHex, letterSpacing: "0.4px" }}>EXCLUSIVE STORE OFFER</div>
                                               <div style={{ fontSize: "13px", fontWeight: 800, color: "#0f172a" }}>{combinedWidgetTitle || title || "Spend More, Save More"}</div>
                                             </div>
                                           </div>
@@ -1744,7 +1744,7 @@ export function PromoWidgetEditor(props) {
                                     color: "#0f172a",
                                   }}
                                 >
-                                  American Tourister Cart (2)
+                                  Shopping Cart (2)
                                 </div>
                                 <span
                                   style={{

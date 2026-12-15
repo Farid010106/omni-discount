@@ -148,7 +148,7 @@ export function compareDiscounts(a, b, sortBy = "last_edited", sortOrder = "desc
 export const I18N = {
   en: {
     active: "Active",
-    subtitle: "American Tourister • Omnichannel Discounts",
+    subtitle: "Omnichannel Discounts",
     tabPromotions: "Promotions",
     tabCatalog: "Discount Types",
     tabAnalytics: "Analytics",
@@ -240,7 +240,7 @@ export const I18N = {
     simTitle: "Sandbox Simulator: Real-Time Channel Separation Test",
     simDesc: "Simulate and verify how the checkout engine (Shopify Function) validates promo codes on Web browsers vs. Native Mobile Apps.",
     simStep1: "1. Select Shopper Device",
-    simDeviceWeb: "Browser Website (americantourister.com)",
+    simDeviceWeb: "Browser Website",
     simDeviceMobile: "Native Mobile App (iOS / Android)",
     simStep2: "2. Enter Promo Code",
     simCodePlaceholder: "e.g. ATMOBILE20",
@@ -258,13 +258,13 @@ export const I18N = {
 
     // Delete Modal
     deleteTitle: "Delete promotion discount?",
-    deleteDesc: "This promotion rule will be permanently deleted from the Shopify Admin system for American Tourister.",
+    deleteDesc: "This promotion rule will be permanently deleted from your store's Shopify Admin.",
     btnCancel: "Cancel",
     btnConfirmDelete: "Delete discount",
 
     // Catalog View
     catalogTitle: "Select promotion type",
-    catalogDesc: "Choose a template to configure channel-targeted discounts and offers for American Tourister.",
+    catalogDesc: "Choose a template to configure channel-targeted discounts and offers for your store.",
     catalogExpertBtn: "Connect with discount expert",
     backToPromotions: "Back to promotions",
     configureTemplate: "Configure template →",
@@ -308,7 +308,7 @@ export const I18N = {
   },
   id: {
     active: "Aktif",
-    subtitle: "American Tourister • Diskon Saluran Toko",
+    subtitle: "Diskon Saluran Toko",
     tabPromotions: "Promosi",
     tabCatalog: "Tipe Diskon",
     tabAnalytics: "Analitik",
@@ -400,7 +400,7 @@ export const I18N = {
     simTitle: "Sandbox Simulator: Tes Pemisahan Saluran Real-time",
     simDesc: "Uji langsung bagaimana mesin kasir Shopify Function memvalidasi kode promo pada browser Web vs Aplikasi Mobile.",
     simStep1: "1. Pilih Perangkat Pembeli",
-    simDeviceWeb: "Browser Website (americantourister.com)",
+    simDeviceWeb: "Browser Website",
     simDeviceMobile: "Aplikasi Mobile Native (iOS / Android)",
     simStep2: "2. Masukkan Kode Promo",
     simCodePlaceholder: "cth: ATMOBILE20",
@@ -418,13 +418,13 @@ export const I18N = {
 
     // Delete Modal
     deleteTitle: "Hapus Promosi Diskon?",
-    deleteDesc: "Aturan promosi ini akan dihapus permanen dari sistem Shopify Admin toko American Tourister.",
+    deleteDesc: "Aturan promosi ini akan dihapus permanen dari sistem Shopify Admin toko Anda.",
     btnCancel: "Batal",
     btnConfirmDelete: "Hapus diskon",
 
     // Catalog View
     catalogTitle: "Pilih tipe promosi",
-    catalogDesc: "Pilih template untuk konfigurasi diskon dan promo berbatas saluran belanja American Tourister.",
+    catalogDesc: "Pilih template untuk konfigurasi diskon dan promo berbatas saluran belanja toko Anda.",
     catalogExpertBtn: "Konsultasi ahli diskon",
     backToPromotions: "Kembali ke promosi",
     configureTemplate: "Atur template →",
@@ -433,11 +433,11 @@ export const I18N = {
     cardOrderTitle: "Diskon Pesanan",
     cardOrderDesc: "Potongan langsung untuk seluruh isi keranjang belanja (% atau nominal tetap) di channel web atau mobile.",
     cardTieredTitle: "Diskon Bertingkat",
-    cardTieredDesc: "Beli lebih banyak, hemat lebih besar. Menstimulasi pelanggan membeli koper dan aksesoris ekstra.",
+    cardTieredDesc: "Beli lebih banyak, hemat lebih besar. Menstimulasi pelanggan membeli produk dan aksesoris ekstra.",
     cardCombinedTitle: "Diskon Gabungan",
     cardCombinedDesc: "Diskon bertingkat milestone gabungan hadiah gratis, potongan persen, dan gratis ongkir dalam 1 promo.",
     cardShippingTitle: "Diskon Pengiriman",
-    cardShippingDesc: "Hilangkan biaya ongkir pengiriman koper dengan batas minimum transaksi belanja tertentu.",
+    cardShippingDesc: "Hilangkan biaya ongkir pengiriman produk dengan batas minimum transaksi belanja tertentu.",
     cardBuilderTitle: "Pembuat Diskon Kustom",
     cardBuilderDesc: "Kombinasi bebas aturan promo belanja bertarget channel Web & Mobile App secara fleksibel.",
 

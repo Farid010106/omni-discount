@@ -2325,7 +2325,7 @@ export function PromoSecondaryViews(props) {
                     </label>{" "}
                     <input
                       type="email"
-                      placeholder="e.g. farid@americantourister.co.id"
+                      placeholder="e.g. support@yourstore.com"
                       value={bulkEmail}
                       onChange={(t2) => setBulkEmail(t2.target.value)}
                       style={{
@@ -2595,7 +2595,7 @@ export function PromoSecondaryViews(props) {
                           color: "#0f172a",
                         }}
                       >
-                        {lang === "en" ? "Specific Products for Promo" : "Koper Spesifik Promo"}
+                        {lang === "en" ? "Specific Products for Promo" : "Produk Spesifik Promo"}
                       </h3>{" "}
                       <span
                         style={{
@@ -2709,7 +2709,7 @@ export function PromoSecondaryViews(props) {
                         (viewingProductsDiscount.promoType === "Tiered Discount"
                           ? lang === "en"
                             ? "Min. 2 items (Tiered)"
-                            : "Beli min. 2 koper (Tiered)"
+                            : "Beli min. 2 item (Tiered)"
                           : lang === "en"
                             ? "Cart Qualifying Order"
                             : "Syarat Pesanan")}
@@ -2821,7 +2821,7 @@ export function PromoSecondaryViews(props) {
                             {" dihitung dan aktif di  "}
                             <strong>Keranjang (Cart) & Checkout</strong>
                             {" saat syarat kuantitas terpenuhi ("}
-                            {viewingProductsDiscount.minReqText || "beli minimal 2 koper"}
+                            {viewingProductsDiscount.minReqText || "beli minimal 2 item"}
                             {"). Halaman produk (PDP) selalu menampilkan harga satuan normal. "}
                             <br />
                             {"👉 Klik tombol  "}
@@ -2868,7 +2868,7 @@ export function PromoSecondaryViews(props) {
                         : "Produk hadiah / target diskon (Y) untuk promo ini:"
                       : lang === "en"
                         ? "Qualifying products eligible for this offer:"
-                        : "Daftar produk koper yang memenuhi syarat promo ini:"}
+                        : "Daftar produk yang memenuhi syarat promo ini:"}
                   </div>
                   {viewingProductsDiscount.targetProducts.length === 0 ? (
                     <div
@@ -3845,7 +3845,7 @@ export function PromoSecondaryViews(props) {
                           }}
                         >
                           {"📦 "}
-                          {lang === "en" ? "All Luggage Products" : "Semua Produk Koper"}
+                          {lang === "en" ? "All Store Products" : "Semua Produk Toko"}
                         </span>
                       ) : (
                         <span

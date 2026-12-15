@@ -25,16 +25,15 @@ import { fetchOrderDiscountCounts } from "../utils/promoOrderTracking.server";
 
 export { stripPromoChannelPrefix };
 
-let cachedShop = null;
-let cachedProducts = null;
-let cachedCollections = null;
-let cachedProductsTime = 0;
+const shopCatalogCache = new Map();
 const PRODUCTS_CACHE_TTL = 3 * 60 * 1000;
 
 export const loader = async ({ request }) => {
-  const { admin } = await authenticate.admin(request);
+  const { admin, session } = await authenticate.admin(request);
+  const shopKey = session?.shop || "_default";
   const now = Date.now();
-  const isProductsCached = Boolean(cachedProducts && (now - cachedProductsTime < PRODUCTS_CACHE_TTL));
+  const cachedEntry = shopCatalogCache.get(shopKey);
+  const isProductsCached = Boolean(cachedEntry && (now - cachedEntry.time < PRODUCTS_CACHE_TTL));
 
   const queryDiscountsOnly = `#graphql
     query GetDiscountsFast {
@@ -636,7 +635,7 @@ export const loader = async ({ request }) => {
   let products = [];
   let collections = [];
   let discounts = [];
-  let shop = { name: "American Tourister", currencyCode: "IDR", myshopifyDomain: "" };
+  let shop = { name: "Store", currencyCode: "IDR", myshopifyDomain: shopKey !== "_default" ? shopKey : "" };
   let displayConfig = null;
   let ordersScopeMissing = false;
   let orderProtectedDataMissing = false;
@@ -665,7 +664,10 @@ export const loader = async ({ request }) => {
     .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
 
   const ordersPromise = fetchOrderDiscountCounts(admin);
-  const mainQueryPromise = admin.graphql(activeQuery);
+  const mainQueryPromise = admin.graphql(activeQuery).catch((err) => {
+    console.warn("Main discounts GraphQL query failed:", err?.message);
+    return null;
+  });
 
   const [ordersStats, profilesJson, response] = await Promise.all([ordersPromise, checkoutProfilesPromise, mainQueryPromise]);
 
@@ -696,7 +698,7 @@ export const loader = async ({ request }) => {
   }
 
   try {
-    const data = await response.json();
+    const data = response ? await response.json() : {};
     if (data.data) {
       const rawDisplayCfg = data.data.shop?.displayConfigMeta?.value;
       if (rawDisplayCfg) {
@@ -725,14 +727,16 @@ export const loader = async ({ request }) => {
             variantCount: p.variants?.nodes?.length || 1,
           };
         });
-        cachedShop = shop;
-        cachedCollections = collections;
-        cachedProducts = products;
-        cachedProductsTime = Date.now();
+        shopCatalogCache.set(shopKey, {
+          shop,
+          collections,
+          products,
+          time: Date.now(),
+        });
       } else {
-        shop = data.data.shop || cachedShop || shop;
-        collections = cachedCollections || [];
-        products = cachedProducts || [];
+        shop = data.data.shop || cachedEntry?.shop || shop;
+        collections = cachedEntry?.collections || [];
+        products = cachedEntry?.products || [];
       }
 
       // Parse Code Discounts
@@ -775,7 +779,7 @@ export const loader = async ({ request }) => {
             }
           } else if (minReq?.greaterThanOrEqualToQuantity) {
             minQty = parseInt(minReq.greaterThanOrEqualToQuantity, 10);
-            minReqText = `Min. ${minQty} koper`;
+            minReqText = `Min. ${minQty} items`;
             minReqType = "quantity";
             minReqValue = minQty.toString();
           } else if (minReq?.greaterThanOrEqualToSubtotal?.amount) {
@@ -785,7 +789,7 @@ export const loader = async ({ request }) => {
             minReqValue = amt.toString();
           } else if (promoType === "Tiered Discount") {
             minQty = 2;
-            minReqText = "Min. 2 koper (Tiered)";
+            minReqText = "Min. 2 items (Tiered)";
             minReqType = "quantity";
             minReqValue = "2";
           }
@@ -867,7 +871,7 @@ export const loader = async ({ request }) => {
             }
           } else if (autoMinReq?.greaterThanOrEqualToQuantity) {
             autoMinQty = parseInt(autoMinReq.greaterThanOrEqualToQuantity, 10);
-            autoMinReqText = `Min. ${autoMinQty} koper`;
+            autoMinReqText = `Min. ${autoMinQty} items`;
             autoMinReqType = "quantity";
             autoMinReqValue = autoMinQty.toString();
           } else if (autoMinReq?.greaterThanOrEqualToSubtotal?.amount) {
@@ -877,7 +881,7 @@ export const loader = async ({ request }) => {
             autoMinReqValue = amt.toString();
           } else if (promoType === "Tiered Discount") {
             autoMinQty = 2;
-            autoMinReqText = "Min. 2 koper (Tiered)";
+            autoMinReqText = "Min. 2 items (Tiered)";
             autoMinReqType = "quantity";
             autoMinReqValue = "2";
           }
@@ -2479,7 +2483,7 @@ export default function Index() {
     }
   }, [fetcher.data]);
 
-  const shopInfo = loaderData?.shop || { name: "American Tourister", currencyCode: "IDR" };
+  const shopInfo = loaderData?.shop || { name: "Store", currencyCode: "IDR" };
 
   const isLoading = ["loading", "submitting"].includes(fetcher.state);
   const [processingState, setProcessingState] = useState(null);
@@ -2582,7 +2586,7 @@ export default function Index() {
     );
     return {
       id: prodId || match?.id || "",
-      title: prodTitle || match?.title || (lang === "en" ? "American Tourister Luggage" : "Koper American Tourister"),
+      title: prodTitle || match?.title || (lang === "en" ? "Store Product" : "Produk Toko"),
       handle: match?.handle || "",
       imageUrl: match?.imageUrl || null,
       price: match?.price || null,
@@ -2713,11 +2717,11 @@ export default function Index() {
         : "🛑 Checkout Dicegah (Proteksi Saluran Ditegakkan)!",
       message: isEn
         ? (isMobileTarget
-          ? "⚠️ This promotional discount voucher is exclusive to transactions completed via the American Tourister Mobile App on Google Play / App Store!"
-          : "⚠️ This promotion voucher is strictly valid for orders placed through the official americantourister.com website.")
+          ? "⚠️ This promotional discount voucher is exclusive to transactions completed via the official Mobile App on Google Play / App Store!"
+          : "⚠️ This promotion voucher is strictly valid for orders placed through the official online store website.")
         : (isMobileTarget
-          ? "⚠️ Voucher diskon promosi ini eksklusif untuk transaksi yang diselesaikan melalui Aplikasi Mobile American Tourister di Google Play / App Store!"
-          : "⚠️ Voucher promosi ini hanya berlaku untuk pesanan melalui website resmi americantourister.com."),
+          ? "⚠️ Voucher diskon promosi ini eksklusif untuk transaksi yang diselesaikan melalui Aplikasi Mobile resmi di Google Play / App Store!"
+          : "⚠️ Voucher promosi ini hanya berlaku untuk pesanan melalui website resmi toko."),
     };
   };
 
@@ -2830,8 +2834,8 @@ export default function Index() {
   const [code, setCode] = useState("TIERED30");
   const [title, setTitle] = useState(
     lang === "en"
-      ? "Buy More Save More - American Tourister Luggage"
-      : "Beli Banyak Hemat Koper American Tourister"
+      ? "Buy More Save More - Storewide Tiered"
+      : "Beli Banyak Lebih Hemat (Tiered)"
   );
   const [discountType, setDiscountType] = useState("percentage");
   const [discountValue, setDiscountValue] = useState("30");
@@ -2871,29 +2875,29 @@ export default function Index() {
   const [campaignUrlSlug, setCampaignUrlSlug] = useState("5WZOYL4J");
   const [rejectionMsg, setRejectionMsg] = useState(
     lang === "en"
-      ? "This voucher is exclusive to purchases made via the American Tourister Mobile App on Google Play / App Store!"
-      : "Kode voucher ini khusus untuk transaksi melalui Aplikasi Mobile American Tourister di Play Store / App Store!"
+      ? "This voucher is exclusive to purchases made via the official Mobile App on Google Play / App Store!"
+      : "Kode voucher ini khusus untuk transaksi melalui Aplikasi Mobile resmi di Play Store / App Store!"
   );
 
   // Sync default titles and rejection message when user changes language
   useEffect(() => {
     const defaultTitlesId = [
-      "Beli Banyak Hemat Koper American Tourister",
-      "Beli Banyak Hemat Koper American Tourister (Tiered)",
-      "Combined Milestone Promo American Tourister",
-      "Gratis Ongkir Otomatis American Tourister",
-      "Order Discount 15% OFF - American Tourister",
-      "Diskon Pesanan 15% OFF - American Tourister",
-      "Eksklusif Aplikasi Mobile American Tourister 25%"
+      "Beli Banyak Lebih Hemat (Tiered)",
+      "Beli Banyak Lebih Hemat (Tiered)",
+      "Promo Milestone Kombinasi",
+      "Gratis Ongkir Otomatis",
+      "Diskon Pesanan 15% OFF",
+      "Diskon Pesanan 15% OFF",
+      "Eksklusif Aplikasi Mobile 25%"
     ];
     const defaultTitlesEn = [
-      "Buy More Save More - American Tourister Luggage",
-      "Buy More Save More - American Tourister (Tiered)",
-      "Combined Milestone Promo American Tourister",
-      "Automatic Free Shipping American Tourister",
-      "Order Discount 15% OFF - American Tourister",
-      "Order Discount 15% OFF - American Tourister",
-      "American Tourister Mobile App Exclusive 25%"
+      "Buy More Save More - Storewide Tiered",
+      "Buy More Save More - Storewide (Tiered)",
+      "Combined Milestone Promo",
+      "Automatic Free Shipping",
+      "Order Discount 15% OFF",
+      "Order Discount 15% OFF",
+      "Mobile App Exclusive 25%"
     ];
     if (lang === "en") {
       const idx = defaultTitlesId.indexOf(title);
@@ -2902,10 +2906,10 @@ export default function Index() {
         setOrderWidgetTitle("Order Discount: Spend & Save");
       }
       if (
-        rejectionMsg === "Kode voucher ini khusus untuk transaksi melalui Aplikasi Mobile American Tourister di Play Store / App Store!" ||
-        rejectionMsg === "Voucher ini eksklusif untuk pembelian melalui Aplikasi Mobile American Tourister di Play Store / App Store!"
+        rejectionMsg === "Kode voucher ini khusus untuk transaksi melalui Aplikasi Mobile resmi di Play Store / App Store!" ||
+        rejectionMsg === "Voucher ini eksklusif untuk pembelian melalui Aplikasi Mobile resmi di Play Store / App Store!"
       ) {
-        setRejectionMsg("This voucher is exclusive to purchases made via the American Tourister Mobile App on Google Play / App Store!");
+        setRejectionMsg("This voucher is exclusive to purchases made via the official Mobile App on Google Play / App Store!");
       }
     } else {
       const idx = defaultTitlesEn.indexOf(title);
@@ -2913,8 +2917,8 @@ export default function Index() {
       if (orderWidgetTitle === "Order Discount: Spend & Save") {
         setOrderWidgetTitle("Diskon Pesanan: Belanja Lebih Hemat");
       }
-      if (rejectionMsg === "This voucher is exclusive to purchases made via the American Tourister Mobile App on Google Play / App Store!") {
-        setRejectionMsg("Kode voucher ini khusus untuk transaksi melalui Aplikasi Mobile American Tourister di Play Store / App Store!");
+      if (rejectionMsg === "This voucher is exclusive to purchases made via the official Mobile App on Google Play / App Store!") {
+        setRejectionMsg("Kode voucher ini khusus untuk transaksi melalui Aplikasi Mobile resmi di Play Store / App Store!");
       }
     }
   }, [lang]);
@@ -3642,7 +3646,7 @@ export default function Index() {
       setSelectedTemplateName(lang === "en" ? "Tiered discount" : "Diskon Bertingkat");
       tMethod = "automatic";
       tCode = "";
-      tTitle = lang === "en" ? "Buy More Save More - American Tourister (Tiered)" : "Beli Banyak Hemat Koper American Tourister (Tiered)";
+      tTitle = lang === "en" ? "Buy More Save More - Storewide (Tiered)" : "Beli Banyak Lebih Hemat (Tiered)";
       tChan = "all";
       tApplies = "all";
       tDiscType = "percentage";
@@ -3653,7 +3657,7 @@ export default function Index() {
       setSelectedTemplateName(lang === "en" ? "Combined discount" : "Diskon Gabungan");
       tMethod = "automatic";
       tCode = "";
-      tTitle = lang === "en" ? "Combined Milestone Promo American Tourister" : "Promo Milestone Kombinasi American Tourister";
+      tTitle = lang === "en" ? "Combined Milestone Promo" : "Promo Milestone Kombinasi";
       tChan = "all";
       tApplies = "all";
       tDiscType = "percentage";
@@ -3664,7 +3668,7 @@ export default function Index() {
       setSelectedTemplateName(lang === "en" ? "Free Shipping discount" : "Diskon Bebas Ongkir");
       tMethod = "automatic";
       tCode = "";
-      tTitle = lang === "en" ? "Automatic Free Shipping American Tourister" : "Gratis Ongkir Otomatis American Tourister";
+      tTitle = lang === "en" ? "Automatic Free Shipping" : "Gratis Ongkir Otomatis";
       tChan = "all";
       tApplies = "all";
       tDiscType = "percentage";
@@ -3675,7 +3679,7 @@ export default function Index() {
       setSelectedTemplateName(lang === "en" ? "Order discount" : "Diskon Pesanan");
       tMethod = "automatic";
       tCode = "";
-      tTitle = lang === "en" ? "Order Discount 15% OFF - American Tourister" : "Diskon Pesanan 15% OFF - American Tourister";
+      tTitle = lang === "en" ? "Order Discount 15% OFF" : "Diskon Pesanan 15% OFF";
       tChan = "all";
       tApplies = "all";
       tDiscType = "percentage";
@@ -3769,7 +3773,7 @@ export default function Index() {
       setSelectedTemplateName(lang === "en" ? "Custom Discount Builder" : "Pembuat Diskon Kustom");
       tMethod = "code";
       tCode = "ATMOBILE25";
-      tTitle = lang === "en" ? "American Tourister Mobile App Exclusive 25%" : "Eksklusif Aplikasi Mobile American Tourister 25%";
+      tTitle = lang === "en" ? "Mobile App Exclusive 25%" : "Eksklusif Aplikasi Mobile 25%";
       tChan = "mobile";
       tApplies = "specific";
       tDiscType = "percentage";
@@ -3777,8 +3781,8 @@ export default function Index() {
       tMinType = "none";
       tMinVal = "0";
       tRejection = lang === "en"
-        ? "This voucher is exclusive to purchases made via the American Tourister Mobile App on Google Play / App Store!"
-        : "Voucher ini eksklusif untuk pembelian melalui Aplikasi Mobile American Tourister di Play Store / App Store!";
+        ? "This voucher is exclusive to purchases made via the official Mobile App on Google Play / App Store!"
+        : "Voucher ini eksklusif untuk pembelian melalui Aplikasi Mobile resmi di Play Store / App Store!";
       setRejectionMsg(tRejection);
     }
 
@@ -4036,8 +4040,8 @@ export default function Index() {
     if (selectedTemplateKey !== "order_discount" && !isBxgyTemplate(selectedTemplateKey) && (appliesTo === "specific" || appliesTo === "specific_variants") && selectedProductIds.length === 0) {
       shopify.toast.show(
         lang === "en"
-          ? "Please select at least 1 luggage product to discount!"
-          : "Pilih minimal 1 produk koper yang ingin didiskon!",
+          ? "Please select at least 1 product to discount!"
+          : "Pilih minimal 1 produk yang ingin didiskon!",
         { isError: true }
       );
       return;
@@ -4908,11 +4912,11 @@ export default function Index() {
         message:
           lang === "en"
             ? target.channel === "mobile"
-              ? "⚠️ This promotional discount voucher is exclusive to transactions completed via the American Tourister Mobile App on Google Play / App Store!"
-              : "⚠️ This promotion voucher is strictly valid for orders placed through the official americantourister.com website."
+              ? "⚠️ This promotional discount voucher is exclusive to transactions completed via the official Mobile App on Google Play / App Store!"
+              : "⚠️ This promotion voucher is strictly valid for orders placed through the official online store website."
             : target.channel === "mobile"
-              ? "⚠️ Voucher diskon promosi ini eksklusif untuk transaksi yang diselesaikan melalui Aplikasi Mobile American Tourister di Google Play / App Store!"
-              : "⚠️ Voucher promosi ini hanya berlaku untuk pesanan melalui website resmi americantourister.com.",
+              ? "⚠️ Voucher diskon promosi ini eksklusif untuk transaksi yang diselesaikan melalui Aplikasi Mobile resmi di Google Play / App Store!"
+              : "⚠️ Voucher promosi ini hanya berlaku untuk pesanan melalui website resmi toko.",
       });
     }
   };
@@ -5160,7 +5164,7 @@ export default function Index() {
                   </span>
                 </div>
                 <div style={{ fontSize: "11px", color: theme.textSecondary, fontWeight: 400, marginTop: "1px" }}>
-                  {t.subtitle}
+                  {shopInfo?.name ? `${shopInfo.name} • ${t.subtitle}` : t.subtitle}
                 </div>
               </div>
             </div>
@@ -7187,8 +7191,8 @@ export default function Index() {
                             : (selectedTemplateKey === "buy_x_get_y" || selectedTemplateKey === "free_gift_checkout")
                               ? ""
                               : (lang === "en"
-                                ? "e.g. Buy More Save More - American Tourister Luggage"
-                                : "cth: Beli Banyak Lebih Hemat - Koper American Tourister")
+                                ? "e.g. Buy More Save More - Storewide Tiered"
+                                : "cth: Beli Banyak Lebih Hemat (Tiered)")
                       }
                       required
                       style={{
@@ -7317,7 +7321,7 @@ export default function Index() {
                           type="text"
                           value={internalName}
                           onChange={(e) => setInternalName(e.target.value)}
-                          placeholder={lang === "en" ? "e.g. Q4 Campaign - Luggage Volume Promo" : "cth: Kampanye Q4 - Promo Volume Koper"}
+                          placeholder={lang === "en" ? "e.g. Q4 Campaign - Volume Promo" : "cth: Kampanye Q4 - Promo Volume Produk"}
                           style={{
                             width: "100%",
                             height: "36px",
@@ -7931,7 +7935,7 @@ export default function Index() {
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", gap: "10px", flexWrap: "wrap" }}>
                               <input
                                 type="text"
-                                placeholder={lang === "en" ? "🔍 Search luggage name..." : "🔍 Cari nama koper..."}
+                                placeholder={lang === "en" ? "🔍 Search product name..." : "🔍 Cari nama produk..."}
                                 value={productSearch}
                                 onChange={(e) => setProductSearch(e.target.value)}
                                 style={{
@@ -8046,8 +8050,8 @@ export default function Index() {
                             </div>
                             <p style={{ fontSize: "12px", color: "#64748b", margin: "0 0 10px 0", lineHeight: "1.4" }}>
                               {lang === "en"
-                                ? "Specify luggage collection names or handles (comma separated). Products belonging to these collections will receive the tiered discount."
-                                : "Tentukan nama atau handle koleksi koper (pisahkan dengan koma). Produk dalam koleksi ini akan menerima diskon bertingkat."}
+                                ? "Specify collection names or handles (comma separated). Products belonging to these collections will receive the tiered discount."
+                                : "Tentukan nama atau handle koleksi (pisahkan dengan koma). Produk dalam koleksi ini akan menerima diskon bertingkat."}
                             </p>
                             <input
                               type="text"
@@ -8087,8 +8091,8 @@ export default function Index() {
                             </div>
                             <p style={{ fontSize: "12px", color: "#64748b", margin: "0 0 10px 0", lineHeight: "1.4" }}>
                               {lang === "en"
-                                ? "Apply tiered discount only to luggage products containing these tags (comma separated)."
-                                : "Terapkan diskon bertingkat hanya pada produk koper yang memiliki tag ini (pisahkan dengan koma)."}
+                                ? "Apply tiered discount only to products containing these tags (comma separated)."
+                                : "Terapkan diskon bertingkat hanya pada produk yang memiliki tag ini (pisahkan dengan koma)."}
                             </p>
                             <input
                               type="text"
@@ -8266,7 +8270,7 @@ export default function Index() {
                                     ? (lang === "en" ? "Ex: Total spend on all selected products reaches Rp 1.500.000" : "Contoh: Total belanja semua produk terpilih mencapai Rp 1.500.000")
                                     : tiersBasedOn === "subtotal_each_product"
                                       ? (lang === "en" ? "Ex: Spend Rp 800.000 or more on each individual selected product" : "Contoh: Belanja Rp 800.000 atau lebih pada masing-masing produk terpilih")
-                                      : (lang === "en" ? "Ex: Buy 2 products to get the discount" : "Contoh: Beli 2 koper untuk dapat diskon")}
+                                      : (lang === "en" ? "Ex: Buy 2 products to get the discount" : "Contoh: Beli 2 item untuk dapat diskon")}
                           </span>
                         </div>
 
@@ -8511,7 +8515,7 @@ export default function Index() {
                         <div style={{ fontSize: "12px", color: "#64748b", marginBottom: "16px" }}>
                           {lang === "en"
                             ? "Discount is applied directly to the order subtotal in the cart."
-                            : "Diskon langsung dipotongkan pada total subtotal pesanan koper di keranjang belanja."}
+                            : "Diskon langsung dipotongkan pada total subtotal pesanan di keranjang belanja."}
                         </div>
 
                         <div style={{ display: "grid", gridTemplateColumns: "1fr 1fr", gap: "16px" }}>
@@ -8700,8 +8704,8 @@ export default function Index() {
                         </div>
                         <div style={{ fontSize: "12px", color: "#64748b", marginBottom: "16px" }}>
                           {lang === "en"
-                            ? "Select American Tourister shipping carriers eligible for free shipping."
-                            : "Pilih ekspedisi pengiriman koper American Tourister yang berhak mendapatkan gratis ongkir."}
+                            ? "Select shipping carriers eligible for free shipping."
+                            : "Pilih ekspedisi pengiriman yang berhak mendapatkan gratis ongkir."}
                         </div>
 
                         <div style={{ marginBottom: "14px" }}>
@@ -8915,8 +8919,8 @@ export default function Index() {
                         </div>
                         <div style={{ fontSize: "12px", color: "#64748b", marginBottom: "12px" }}>
                           {lang === "en"
-                            ? "Select which luggage products can be discounted by this custom promo."
-                            : "Pilih koper mana saja yang bisa dipotong oleh kupon diskon kustom ini."}
+                            ? "Select which products can be discounted by this custom promo."
+                            : "Pilih produk mana saja yang bisa dipotong oleh kupon diskon kustom ini."}
                         </div>
 
                         <div style={{ marginBottom: "12px" }}>
@@ -8986,7 +8990,7 @@ export default function Index() {
                             <div style={{ display: "flex", justifyContent: "space-between", alignItems: "center", marginBottom: "12px", gap: "10px", flexWrap: "wrap" }}>
                               <input
                                 type="text"
-                                placeholder={lang === "en" ? "🔍 Search luggage name..." : "🔍 Cari nama koper..."}
+                                placeholder={lang === "en" ? "🔍 Search product name..." : "🔍 Cari nama produk..."}
                                 value={productSearch}
                                 onChange={(e) => setProductSearch(e.target.value)}
                                 style={{
@@ -9101,8 +9105,8 @@ export default function Index() {
                             </div>
                             <p style={{ fontSize: "12px", color: "#64748b", margin: "0 0 10px 0", lineHeight: "1.4" }}>
                               {lang === "en"
-                                ? "Specify luggage collection names or handles (comma separated). Products belonging to these collections will receive the tiered discount."
-                                : "Tentukan nama atau handle koleksi koper (pisahkan dengan koma). Produk dalam koleksi ini akan menerima diskon bertingkat."}
+                                ? "Specify collection names or handles (comma separated). Products belonging to these collections will receive the tiered discount."
+                                : "Tentukan nama atau handle koleksi (pisahkan dengan koma). Produk dalam koleksi ini akan menerima diskon bertingkat."}
                             </p>
                             <input
                               type="text"
@@ -9142,8 +9146,8 @@ export default function Index() {
                             </div>
                             <p style={{ fontSize: "12px", color: "#64748b", margin: "0 0 10px 0", lineHeight: "1.4" }}>
                               {lang === "en"
-                                ? "Apply tiered discount only to luggage products containing these tags (comma separated)."
-                                : "Terapkan diskon bertingkat hanya pada produk koper yang memiliki tag ini (pisahkan dengan koma)."}
+                                ? "Apply tiered discount only to products containing these tags (comma separated)."
+                                : "Terapkan diskon bertingkat hanya pada produk yang memiliki tag ini (pisahkan dengan koma)."}
                             </p>
                             <input
                               type="text"
