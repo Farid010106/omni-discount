@@ -1932,6 +1932,31 @@ export const action = async ({ request }) => {
             if (resJson.errors && resJson.errors.length > 0) {
               return { error: resJson.errors[0].message };
             }
+            const updateErrors = resJson.data?.discountAutomaticBasicUpdate?.userErrors || [];
+            if (updateErrors.length > 0) {
+              return { error: updateErrors[0].message };
+            }
+            const updatedNode = resJson.data?.discountAutomaticBasicUpdate?.automaticDiscountNode;
+            const optimisticUpdatedDiscount = {
+              id: editId,
+              metafield: { value: mode },
+              automaticDiscount: {
+                __typename: "DiscountAutomaticBasic",
+                title: finalTitle || title || "Diskon Otomatis",
+                status: updatedNode?.automaticDiscount?.status || "ACTIVE",
+                customerGets: {
+                  value: { percentage: isPercentage ? discountValue / 100 : null },
+                  items: appliesTo === "all" ? { allItems: true } : { products: { nodes: (productGids || []).map((id) => ({ id })) } },
+                },
+                minimumRequirement:
+                  minReqType === "quantity" && minReqValue > 0
+                    ? { greaterThanOrEqualToQuantity: String(minReqValue) }
+                    : minReqType === "subtotal" && minReqValue > 0
+                      ? { greaterThanOrEqualToSubtotal: { amount: String(minReqValue) } }
+                      : null,
+              },
+            };
+
             if ((appliesTo === "all" || (productGids && productGids.length > 0)) && isPercentage) {
               let minSpendFormatted = "";
               if (minReqType === "subtotal" && minReqValue > 0) {
@@ -1951,23 +1976,16 @@ export const action = async ({ request }) => {
                 promoType = "shipping";
               }
 
-              // Run storefront sync in background so UI response is instant (< 300ms)
-              (async () => {
-                try {
-                  if (mode !== "test") {
-                    if (appliesTo === "all") {
-                      await syncShopGlobalDiscountMetafield(admin, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
-                    } else if (productGids && productGids.length > 0) {
-                      await syncProductDiscountMetafield(admin, productGids, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
-                    }
-                  }
-                  await syncAllDiscountsToStorefront(admin);
-                } catch (bgErr) {
-                  console.error("Background storefront sync error:", bgErr);
+              if (mode !== "test") {
+                if (appliesTo === "all") {
+                  await syncShopGlobalDiscountMetafield(admin, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
+                } else if (productGids && productGids.length > 0) {
+                  await syncProductDiscountMetafield(admin, productGids, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
                 }
-              })();
+              }
+              await syncAllDiscountsToStorefront(admin, optimisticUpdatedDiscount).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
             } else {
-              syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+              await syncAllDiscountsToStorefront(admin, optimisticUpdatedDiscount).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
             }
 
             return {
@@ -2192,6 +2210,7 @@ export const action = async ({ request }) => {
           id: createdId,
           metafield: { value: createMode },
           automaticDiscount: {
+            __typename: "DiscountAutomaticBasic",
             title: title || "Diskon Otomatis",
             status: "ACTIVE",
             customerGets: {
@@ -2207,54 +2226,49 @@ export const action = async ({ request }) => {
           },
         } : null;
 
-        // Run storefront sync in background so UI response is instant (< 300ms)
-        (async () => {
-          try {
-            if (createdId) {
-              await admin.graphql(
-                `#graphql
-                mutation SetDiscountNodeMode($metafields: [MetafieldsSetInput!]!) {
-                  metafieldsSet(metafields: $metafields) {
-                    metafields { id key value }
-                    userErrors { field message }
-                  }
-                }
-              `,
-                {
-                  variables: {
-                    metafields: [
-                      {
-                        ownerId: createdId,
-                        namespace: "custom",
-                        key: "discount_mode",
-                        type: "single_line_text_field",
-                        value: createMode,
-                      },
-                      {
-                        ownerId: createdId,
-                        namespace: "custom",
-                        key: "channel",
-                        type: "single_line_text_field",
-                        value: channel || "all",
-                      },
-                    ],
-                  },
-                }
-              ).catch((mErr) => console.error("Failed to set discount_mode on createdId:", mErr));
-            }
-
-            if ((appliesTo === "all" || (productGids && productGids.length > 0)) && isPercentage) {
-              if (appliesTo === "all") {
-                await syncShopGlobalDiscountMetafield(admin, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
-              } else if (productGids && productGids.length > 0) {
-                await syncProductDiscountMetafield(admin, productGids, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
+        if (createdId) {
+          await admin.graphql(
+            `#graphql
+            mutation SetDiscountNodeMode($metafields: [MetafieldsSetInput!]!) {
+              metafieldsSet(metafields: $metafields) {
+                metafields { id key value }
+                userErrors { field message }
               }
             }
-            await syncAllDiscountsToStorefront(admin, optimisticDiscount);
-          } catch (bgErr) {
-            console.error("Background storefront sync error:", bgErr);
+          `,
+            {
+              variables: {
+                metafields: [
+                  {
+                    ownerId: createdId,
+                    namespace: "custom",
+                    key: "discount_mode",
+                    type: "single_line_text_field",
+                    value: createMode,
+                  },
+                  {
+                    ownerId: createdId,
+                    namespace: "custom",
+                    key: "channel",
+                    type: "single_line_text_field",
+                    value: channel || "all",
+                  },
+                ],
+              },
+            }
+          ).catch((mErr) => console.error("Failed to set discount_mode on createdId:", mErr));
+        }
+
+        if ((appliesTo === "all" || (productGids && productGids.length > 0)) && isPercentage) {
+          if (appliesTo === "all") {
+            await syncShopGlobalDiscountMetafield(admin, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
+          } else if (productGids && productGids.length > 0) {
+            await syncProductDiscountMetafield(admin, productGids, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
           }
-        })();
+        }
+        await syncAllDiscountsToStorefront(admin, optimisticDiscount).catch((bgErr) => {
+          console.error("Storefront sync error:", bgErr);
+        });
         return {
           success: true,
           actionType: "CREATE_DISCOUNT",

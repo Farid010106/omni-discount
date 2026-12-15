@@ -110,17 +110,14 @@ export async function syncProductDiscountMetafield(admin, productGids, percent, 
   }
 }
 
-let cachedGlobalShopId = null;
-
 // Helper to sync global storefront discount to Shop Metafields (so PDPs and Cart Drawer inherit it)
-export async function syncShopGlobalDiscountMetafield(admin, percent, minSpendStr, promoType, promoTitle, milestonesJson) {
+export async function syncShopGlobalDiscountMetafield(admin, percent, minSpendStr, promoType, promoTitle, milestonesJson, explicitShopId = null) {
   try {
-    let shopId = cachedGlobalShopId;
+    let shopId = explicitShopId;
     if (!shopId) {
       const shopRes = await admin.graphql(`{ shop { id } }`);
       const shopData = await shopRes.json();
-      shopId = shopData.data?.shop?.id;
-      if (shopId) cachedGlobalShopId = shopId;
+      shopId = shopData.data?.shop?.id || null;
     }
     if (!shopId) return;
 
@@ -432,8 +429,7 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
 
     const res = await admin.graphql(query);
     const json = await res.json();
-    const shopId = json.data?.shop?.id || cachedGlobalShopId;
-    if (shopId) cachedGlobalShopId = shopId;
+    const shopId = json.data?.shop?.id || null;
     const shopCurrency = json.data?.shop?.currencyCode || "IDR";
     const discounts = json.data?.automaticDiscountNodes?.nodes || [];
     const codeDiscounts = json.data?.codeDiscountNodes?.nodes || [];
@@ -442,17 +438,18 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
       const idx = discounts.findIndex((d) => d.id === optimisticDiscount.id);
       if (idx === -1) {
         discounts.unshift(optimisticDiscount);
-      } else if (
-        discounts[idx]?.automaticDiscount?.status === "SCHEDULED" &&
-        optimisticDiscount.automaticDiscount?.status === "ACTIVE"
-      ) {
+      } else {
+        const currentAuto = discounts[idx]?.automaticDiscount || {};
+        const optAuto = optimisticDiscount.automaticDiscount || {};
         discounts[idx] = {
           ...discounts[idx],
           ...optimisticDiscount,
           automaticDiscount: {
-            ...discounts[idx].automaticDiscount,
-            ...optimisticDiscount.automaticDiscount,
-            status: "ACTIVE",
+            ...currentAuto,
+            ...optAuto,
+            status:
+              optAuto.status ||
+              (currentAuto.status === "SCHEDULED" ? "ACTIVE" : currentAuto.status),
           },
         };
       }
@@ -869,7 +866,9 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
         primaryGlobal.percent,
         primaryGlobal.minRequirement,
         primaryGlobal.promoType,
-        primaryGlobal.title
+        primaryGlobal.title,
+        null,
+        shopId
       ).catch((e) => console.warn("syncShopGlobalDiscountMetafield error:", e.message));
     } else {
       productDiscountMap["_global"] = {
@@ -886,7 +885,9 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
         0,
         "",
         "none",
-        ""
+        "",
+        null,
+        shopId
       ).catch((e) => console.warn("syncShopGlobalDiscountMetafield clear error:", e.message));
 
       try {
@@ -999,21 +1000,36 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
         let desiredEntries = [];
         const specificData = productDiscountMap[numericId];
         if (specificData) {
+          const extraGlobalDiscounts = globalDiscounts.filter(
+            (gd) => !specificData.discounts.some((d) => d.title === gd.title && d.promoType === gd.promoType)
+          );
           const extraFreeGifts = globalFreeGifts.filter(
             (gf) => gf.getHandle !== specificData.handle && !specificData.discounts.some((d) => d.title === gf.title)
           );
-          const mergedDiscounts = [...specificData.discounts, ...extraFreeGifts];
+          const mergedDiscounts = [...specificData.discounts, ...extraGlobalDiscounts, ...extraFreeGifts];
           let resolvedType = specificData.promoType;
           if (mergedDiscounts.some((d) => d.promoType === "tiered")) {
             resolvedType = "tiered";
           } else if (mergedDiscounts.some((d) => d.promoType === "combined")) {
             resolvedType = "combined";
           }
+          const primaryPercent =
+            primaryGlobal &&
+            specificData.promoType === "order" &&
+            primaryGlobal.percent > specificData.percent
+              ? primaryGlobal.percent
+              : specificData.percent;
+          const primaryTitle =
+            primaryGlobal &&
+            specificData.promoType === "order" &&
+            primaryGlobal.percent > specificData.percent
+              ? primaryGlobal.title
+              : specificData.title;
           desiredEntries = [
-            { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(specificData.percent) },
+            { ownerId: pGid, namespace: "custom", key: "discount_percent", type: "number_integer", value: String(primaryPercent) },
             { ownerId: pGid, namespace: "custom", key: "discount_min_spend", type: "single_line_text_field", value: specificData.minRequirement || "Tanpa minimal" },
             { ownerId: pGid, namespace: "custom", key: "discount_promo_type", type: "single_line_text_field", value: resolvedType },
-            { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: specificData.title },
+            { ownerId: pGid, namespace: "custom", key: "discount_title", type: "single_line_text_field", value: primaryTitle },
             { ownerId: pGid, namespace: "custom", key: "discount_mode", type: "single_line_text_field", value: "live" },
             { ownerId: pGid, namespace: "custom", key: "discount_list", type: "json", value: JSON.stringify(mergedDiscounts) },
           ];
