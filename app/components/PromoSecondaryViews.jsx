@@ -1934,6 +1934,107 @@ export function PromoSecondaryViews(props) {
                     {t.setting3Status}
                   </div>
                 </div>
+                <div
+                  style={{
+                    background: theme.segmentedBg,
+                    padding: "16px 20px",
+                    borderRadius: "10px",
+                    border: `1px solid ${theme.border}`,
+                  }}
+                >
+                  <div
+                    style={{
+                      fontWeight: 700,
+                      fontSize: "14px",
+                      color: theme.textPrimary,
+                      marginBottom: "4px",
+                    }}
+                  >
+                    {lang === "en"
+                      ? "Theme App Extension Onboarding & Deep Links"
+                      : "Panduan & Deep Link Theme App Extension"}
+                  </div>
+                  <div
+                    style={{
+                      fontSize: "12.5px",
+                      color: theme.textSecondary,
+                      lineHeight: "1.55",
+                      marginBottom: "12px",
+                    }}
+                  >
+                    {lang === "en" ? (
+                      <ol style={{ margin: "6px 0 0 18px", padding: 0 }}>
+                        <li>Open Shopify Theme Editor and enable <strong>OmniPromo Auto Free Gift</strong> under App Embeds for cart auto-gift &amp; BOGO sync.</li>
+                        <li>On your Product template, click <strong>Add block</strong> and select <strong>OmniPromo Discount</strong> to show tiered/combined promo badges.</li>
+                        <li>Click <strong>Save</strong> in the Theme Editor. No manual Liquid theme file editing required.</li>
+                      </ol>
+                    ) : (
+                      <ol style={{ margin: "6px 0 0 18px", padding: 0 }}>
+                        <li>Buka Shopify Theme Editor lalu aktifkan App Embed <strong>OmniPromo Auto Free Gift</strong> untuk sinkronisasi otomatis Free Gift / BOGO di keranjang.</li>
+                        <li>Pada template halaman Produk, klik <strong>Add block</strong> → pilih <strong>OmniPromo Discount</strong> untuk menampilkan badge &amp; widget diskon.</li>
+                        <li>Klik <strong>Save</strong> di Theme Editor. Tidak perlu edit kode tema Liquid secara manual.</li>
+                      </ol>
+                    )}
+                  </div>
+                  {(() => {
+                    const cleanShopDomain = String(shopInfo?.myshopifyDomain || "")
+                      .replace(/^https?:\/\//, "")
+                      .replace(/\/$/, "");
+                    const appEmbedDeepLink = cleanShopDomain
+                      ? `https://${cleanShopDomain}/admin/themes/current/editor?context=apps`
+                      : null;
+                    const productBlockDeepLink = cleanShopDomain
+                      ? `https://${cleanShopDomain}/admin/themes/current/editor?template=product`
+                      : null;
+                    return (
+                      <div style={{ display: "flex", flexWrap: "wrap", gap: "10px" }}>
+                        {appEmbedDeepLink && (
+                          <a
+                            href={appEmbedDeepLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "6px",
+                              padding: "8px 14px",
+                              borderRadius: "8px",
+                              background: "#008060",
+                              color: "#ffffff",
+                              fontSize: "12.5px",
+                              fontWeight: 600,
+                              textDecoration: "none",
+                            }}
+                          >
+                            {lang === "en" ? "Enable App Embed in Theme Editor ↗" : "Aktifkan App Embed di Theme Editor ↗"}
+                          </a>
+                        )}
+                        {productBlockDeepLink && (
+                          <a
+                            href={productBlockDeepLink}
+                            target="_blank"
+                            rel="noopener noreferrer"
+                            style={{
+                              display: "inline-flex",
+                              alignItems: "center",
+                              gap: "6px",
+                              padding: "8px 14px",
+                              borderRadius: "8px",
+                              background: isDarkMode ? "#1E293B" : "#ffffff",
+                              color: theme.textPrimary,
+                              border: `1px solid ${theme.border}`,
+                              fontSize: "12.5px",
+                              fontWeight: 600,
+                              textDecoration: "none",
+                            }}
+                          >
+                            {lang === "en" ? "Add Product App Block in Theme Editor ↗" : "Tambah App Block Produk di Theme Editor ↗"}
+                          </a>
+                        )}
+                      </div>
+                    );
+                  })()}
+                </div>
               </div>
             </div>
           )}

@@ -1,5 +1,4 @@
-import { redirect, Form, useLoaderData } from "react-router";
-import { login } from "../../shopify.server";
+import { redirect } from "react-router";
 import styles from "./styles.module.css";
 
 export const loader = async ({ request }) => {
@@ -9,31 +8,17 @@ export const loader = async ({ request }) => {
     throw redirect(`/app?${url.searchParams.toString()}`);
   }
 
-  return { showForm: Boolean(login) };
+  return null;
 };
 
 export default function App() {
-  const { showForm } = useLoaderData();
-
   return (
     <div className={styles.index}>
       <div className={styles.content}>
         <h1 className={styles.heading}>OmniPromo Discounts</h1>
         <p className={styles.text}>
-          Channel-aware Shopify promotions: Tiered volume discounts, Free Gifts, BOGO, and Checkout Validation rules.
+          Channel-aware Shopify promotions: Tiered volume discounts, Free Gifts, BOGO, and Checkout Validation rules. Install directly from the Shopify App Store to manage promotions inside Shopify Admin.
         </p>
-        {showForm && (
-          <Form className={styles.form} method="post" action="/auth/login">
-            <label className={styles.label}>
-              <span>Shop domain</span>
-              <input className={styles.input} type="text" name="shop" />
-              <span>e.g: my-shop-domain.myshopify.com</span>
-            </label>
-            <button className={styles.button} type="submit">
-              Log in
-            </button>
-          </Form>
-        )}
         <ul className={styles.list}>
           <li>
             <strong>Tiered &amp; Combined Discounts</strong>. Encourage higher cart values with automatic quantity-break and spend-milestone offers.
