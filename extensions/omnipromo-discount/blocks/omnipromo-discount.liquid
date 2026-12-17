@@ -801,10 +801,11 @@ line-height: 1.2 !important;
 box-shadow: 0 1px 3px rgba(0, 0, 0, 0.12) !important;
 cursor: default !important;
 margin: 0 !important;
-transition: background-color 0.15s ease, transform 0.1s ease !important;
+transition: background-color 0.15s ease, filter 0.15s ease, transform 0.1s ease !important;
 }
 .omnipromo-abercrombie-pill:hover {
-background-color: #1f1f1f !important;
+background-color: var(--pill-bg, #121212) !important;
+filter: brightness(0.93);
 }
 .omnipromo-abercrombie-pill .omnipromo-pill-icon {
 stroke: currentColor !important;
