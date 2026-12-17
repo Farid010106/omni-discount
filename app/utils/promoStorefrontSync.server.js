@@ -463,6 +463,19 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
     const checkoutGiftOffers = [];
     const storefrontFreeGiftCandidates = [];
 
+    const resolveDiscountChannel = (node, rawTitle = "") => {
+      const metaVal = String(node?.channelMeta?.value || "").toLowerCase().trim();
+      if (metaVal === "mobile" || metaVal === "web" || metaVal === "all") return metaVal;
+      const lowerRaw = String(rawTitle || "").toLowerCase();
+      if (/^\[[^\]]*mobile[^\]]*\]/i.test(rawTitle) || lowerRaw.startsWith("mobile app") || lowerRaw.startsWith("mobile only")) {
+        return "mobile";
+      }
+      if (/^\[[^\]]*web[^\]]*\]/i.test(rawTitle) || lowerRaw.startsWith("web only")) {
+        return "web";
+      }
+      return "all";
+    };
+
     const collectCheckoutGiftOffer = (node, bxgyObj, isCodeBased) => {
       if (!bxgyObj) return;
       const effectiveStatus = (statusOverride && statusOverride.id === node.id)
@@ -473,6 +486,7 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
         ? modeOverride.mode
         : (node.metafield?.value || "live");
       if (discountMode === "test") return;
+      if (resolveDiscountChannel(node, bxgyObj.title) === "mobile") return;
 
       const cleanTitle = (bxgyObj.title || "").replace(/\[.*?\]\s*/g, "").replace(/ - American Tourister/g, "").trim();
       const buyNodes = bxgyObj.customerBuys?.items?.products?.nodes || [];
@@ -516,11 +530,12 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
         : auto.status;
       if (effectiveStatus !== "ACTIVE") continue;
 
-      // Draft (not ACTIVE) or Test Mode (mode === "test") must NEVER appear on live storefront!
+      // Draft (not ACTIVE), Test Mode (mode === "test"), or Mobile-App-only promos must NEVER appear on live Web storefront!
       const discountMode = (modeOverride && modeOverride.id === node.id)
         ? modeOverride.mode
         : (node.metafield?.value || "live");
       if (discountMode === "test") continue;
+      if (resolveDiscountChannel(node, auto.title) === "mobile") continue;
 
       let percent = 0;
       if (auto.customerGets?.value?.percentage) {

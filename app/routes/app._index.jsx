@@ -1098,6 +1098,13 @@ export const action = async ({ request }) => {
                     type: "single_line_text_field",
                     value: mode,
                   },
+                  {
+                    ownerId: editId,
+                    namespace: "custom",
+                    key: "channel",
+                    type: "single_line_text_field",
+                    value: channel || "all",
+                  },
                 ],
               },
             }
@@ -1876,6 +1883,13 @@ export const action = async ({ request }) => {
                     type: "single_line_text_field",
                     value: mode,
                   },
+                  {
+                    ownerId: editId,
+                    namespace: "custom",
+                    key: "channel",
+                    type: "single_line_text_field",
+                    value: channel || "all",
+                  },
                 ],
               },
             }
@@ -1940,6 +1954,7 @@ export const action = async ({ request }) => {
             const optimisticUpdatedDiscount = {
               id: editId,
               metafield: { value: mode },
+              channelMeta: { value: channel || "all" },
               automaticDiscount: {
                 __typename: "DiscountAutomaticBasic",
                 title: finalTitle || title || "Diskon Otomatis",
@@ -1976,7 +1991,7 @@ export const action = async ({ request }) => {
                 promoType = "shipping";
               }
 
-              if (mode !== "test") {
+              if (mode !== "test" && channel !== "mobile") {
                 if (appliesTo === "all") {
                   await syncShopGlobalDiscountMetafield(admin, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
                 } else if (productGids && productGids.length > 0) {
@@ -2209,9 +2224,10 @@ export const action = async ({ request }) => {
         const optimisticDiscount = createdId ? {
           id: createdId,
           metafield: { value: createMode },
+          channelMeta: { value: channel || "all" },
           automaticDiscount: {
             __typename: "DiscountAutomaticBasic",
-            title: title || "Diskon Otomatis",
+            title: finalTitle || title || "Diskon Otomatis",
             status: "ACTIVE",
             customerGets: {
               value: { percentage: isPercentage ? discountValue / 100 : null },
@@ -2259,7 +2275,7 @@ export const action = async ({ request }) => {
           ).catch((mErr) => console.error("Failed to set discount_mode on createdId:", mErr));
         }
 
-        if ((appliesTo === "all" || (productGids && productGids.length > 0)) && isPercentage) {
+        if ((appliesTo === "all" || (productGids && productGids.length > 0)) && isPercentage && createMode !== "test" && channel !== "mobile") {
           if (appliesTo === "all") {
             await syncShopGlobalDiscountMetafield(admin, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
           } else if (productGids && productGids.length > 0) {
