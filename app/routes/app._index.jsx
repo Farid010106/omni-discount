@@ -18,23 +18,24 @@ import {
   syncProductDiscountMetafield,
   syncShopGlobalDiscountMetafield,
   getThemeSyncPaths,
-  syncAllDiscountsToStorefront,
+  enqueueStorefrontSync,
   bulkAddShopifyRedeemCodes,
   ensureChannelValidatorActive,
 } from "../utils/promoStorefrontSync.server";
+import { BoundedTtlCache, executeShopifyGraphql } from "../utils/shopifyResilience.server";
 import { fetchOrderDiscountCounts } from "../utils/promoOrderTracking.server";
 
 export { stripPromoChannelPrefix };
 
-const shopCatalogCache = new Map();
-const PRODUCTS_CACHE_TTL = 3 * 60 * 1000;
+const shopCatalogCache = new BoundedTtlCache({ ttlMs: 3 * 60 * 1000, maxEntries: 200 });
+const ordersAnalyticsCache = new BoundedTtlCache({ ttlMs: 60 * 1000, maxEntries: 200 });
+const checkoutProfilesCache = new BoundedTtlCache({ ttlMs: 5 * 60 * 1000, maxEntries: 200 });
 
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shopKey = session?.shop || "_default";
-  const now = Date.now();
   const cachedEntry = shopCatalogCache.get(shopKey);
-  const isProductsCached = Boolean(cachedEntry && (now - cachedEntry.time < PRODUCTS_CACHE_TTL));
+  const isProductsCached = Boolean(cachedEntry);
 
   const queryDiscountsOnly = `#graphql
     query GetDiscountsFast {
@@ -646,32 +647,48 @@ export const loader = async ({ request }) => {
   // Query recent Shopify Orders (paginated), total order count, and Checkout Profiles in parallel with discounts
   const activeQuery = isProductsCached ? queryDiscountsOnly : query;
 
-  const checkoutProfilesPromise = admin
-    .graphql(`#graphql
-      query GetCheckoutProfilesForFreeGift {
-        checkoutProfiles(first: 15) {
-          nodes {
-            id
-            name
-            isPublished
+  const cachedProfiles = checkoutProfilesCache.get(shopKey);
+  const checkoutProfilesPromise = cachedProfiles
+    ? Promise.resolve(cachedProfiles)
+    : executeShopifyGraphql(
+        admin,
+        `#graphql
+          query GetCheckoutProfilesForFreeGift {
+            checkoutProfiles(first: 15) {
+              nodes {
+                id
+                name
+                isPublished
+              }
+            }
+            ordersCount(limit: null) {
+              count
+            }
           }
-        }
-        ordersCount(limit: null) {
-          count
-        }
-      }
-    `)
-    .then((r) => r.json())
-    .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
+        `,
+      )
+        .then((resJson) => {
+          checkoutProfilesCache.set(shopKey, resJson);
+          return resJson;
+        })
+        .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
 
-  const ordersPromise = fetchOrderDiscountCounts(admin);
+  const cachedOrdersStats = ordersAnalyticsCache.get(shopKey);
+  const ordersPromise = cachedOrdersStats
+    ? Promise.resolve(cachedOrdersStats)
+    : fetchOrderDiscountCounts(admin).then((stats) => {
+        if (stats && !stats.ordersScopeMissing) {
+          ordersAnalyticsCache.set(shopKey, stats);
+        }
+        return stats;
+      });
   const validationPromise = ensureChannelValidatorActive(admin, shopKey).catch(() => ({ active: false }));
-  const mainQueryPromise = admin.graphql(activeQuery).catch((err) => {
+  const mainQueryPromise = executeShopifyGraphql(admin, activeQuery).catch((err) => {
     console.warn("Main discounts GraphQL query failed:", err?.message);
     return null;
   });
 
-  const [ordersStats, profilesJson, , response] = await Promise.all([
+  const [ordersStats, profilesJson, , data] = await Promise.all([
     ordersPromise,
     checkoutProfilesPromise,
     validationPromise,
@@ -705,22 +722,22 @@ export const loader = async ({ request }) => {
   }
 
   try {
-    const data = response ? await response.json() : {};
-    if (data.data) {
-      const rawDisplayCfg = data.data.shop?.displayConfigMeta?.value;
+    const safeData = data || {};
+    if (safeData.data) {
+      const rawDisplayCfg = safeData.data.shop?.displayConfigMeta?.value;
       if (rawDisplayCfg) {
         try {
           displayConfig = JSON.parse(rawDisplayCfg);
         } catch (e) { }
       }
       if (!isProductsCached) {
-        shop = data.data.shop || shop;
-        collections = (data.data.collections?.nodes || []).map((c) => ({
+        shop = safeData.data.shop || shop;
+        collections = (safeData.data.collections?.nodes || []).map((c) => ({
           id: c.id,
           title: c.title,
           handle: c.handle,
         }));
-        products = (data.data.products?.nodes || []).map((p) => {
+        products = (safeData.data.products?.nodes || []).map((p) => {
           const availVar = (p.variants?.nodes || []).find((v) => v.availableForSale) || p.variants?.nodes?.[0];
           return {
             id: p.id,
@@ -738,16 +755,15 @@ export const loader = async ({ request }) => {
           shop,
           collections,
           products,
-          time: Date.now(),
         });
       } else {
-        shop = data.data.shop || cachedEntry?.shop || shop;
+        shop = safeData.data.shop || cachedEntry?.shop || shop;
         collections = cachedEntry?.collections || [];
         products = cachedEntry?.products || [];
       }
 
       // Parse Code Discounts
-      const codeDiscounts = (data.data.codeDiscountNodes?.nodes || [])
+      const codeDiscounts = (safeData.data.codeDiscountNodes?.nodes || [])
         .filter((node) => node.codeDiscount)
         .map((node) => {
           const disc = node.codeDiscount;
@@ -948,7 +964,9 @@ export const loader = async ({ request }) => {
 
 export const action = async ({ request }) => {
   try {
-    const { admin } = await authenticate.admin(request);
+    const { admin, session } = await authenticate.admin(request);
+    const actionShopKey = session?.shop || "_default";
+    ordersAnalyticsCache.delete(actionShopKey);
     const formData = await request.formData();
     const actionType = formData.get("actionType")?.toString() || "CREATE_DISCOUNT";
 
@@ -990,8 +1008,8 @@ export const action = async ({ request }) => {
       try {
         const res = await admin.graphql(deleteMutation, { variables: { id } });
         const json = await res.json();
-        // Sync storefront so metafields & store state are guaranteed updated
-        await syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+        // Sync storefront so metafields & store state are guaranteed updated (coalesced per shop)
+        await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
         return { success: true, actionType, result: json };
       } catch (delErr) {
         return { error: delErr.message };
@@ -1066,7 +1084,7 @@ export const action = async ({ request }) => {
         }
         // Sync storefront synchronously (diffed so only changed metafields are written)
         const nextShopifyStatus = isCurrentlyActive ? "EXPIRED" : "ACTIVE";
-        await syncAllDiscountsToStorefront(admin, null, null, { id, status: nextShopifyStatus }).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+        await enqueueStorefrontSync(actionShopKey, admin, null, null, { id, status: nextShopifyStatus }).catch((err) => console.error("enqueueStorefrontSync error:", err));
         return { success: true, actionType, id, newStatus: nextShopifyStatus, result: json };
       } catch (togErr) {
         return { error: togErr.message };
@@ -1179,8 +1197,8 @@ export const action = async ({ request }) => {
         console.warn("Could not write omnipromo-discounts.json for test/live toggle:", err.message);
       }
 
-      // Sync storefront synchronously (diffed so only changed metafields are written)
-      await syncAllDiscountsToStorefront(admin, null, { id: discountId, mode }).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+      // Sync storefront synchronously (coalesced per shop & diffed)
+      await enqueueStorefrontSync(actionShopKey, admin, null, { id: discountId, mode }).catch((err) => console.error("enqueueStorefrontSync error:", err));
 
       return { success: true, actionType, mode, discountId };
     }
@@ -1803,9 +1821,9 @@ export const action = async ({ request }) => {
         }
 
         if (promoTemplate === "free_gift_checkout") {
-          await syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+          await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
         } else {
-          syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+          enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
         }
 
         if (isEditValid) {
@@ -2005,9 +2023,9 @@ export const action = async ({ request }) => {
                   await syncProductDiscountMetafield(admin, productGids, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
                 }
               }
-              await syncAllDiscountsToStorefront(admin, optimisticUpdatedDiscount).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+              await enqueueStorefrontSync(actionShopKey, admin, optimisticUpdatedDiscount).catch((err) => console.error("enqueueStorefrontSync error:", err));
             } else {
-              await syncAllDiscountsToStorefront(admin, optimisticUpdatedDiscount).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+              await enqueueStorefrontSync(actionShopKey, admin, optimisticUpdatedDiscount).catch((err) => console.error("enqueueStorefrontSync error:", err));
             }
 
             return {
@@ -2134,8 +2152,8 @@ export const action = async ({ request }) => {
               console.error("Failed to set metafields on editId:", mErr);
             }
 
-            // Background storefront sync so UI response is instant
-            syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+            // Background coalesced storefront sync so UI response is instant
+            enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
             return {
               success: true,
               actionType: "UPDATE_DISCOUNT",
@@ -2289,7 +2307,7 @@ export const action = async ({ request }) => {
             await syncProductDiscountMetafield(admin, productGids, discountValue, minSpendFormatted, promoType, title || "Diskon Otomatis", combinedOptionsRaw);
           }
         }
-        await syncAllDiscountsToStorefront(admin, optimisticDiscount).catch((bgErr) => {
+        await enqueueStorefrontSync(actionShopKey, admin, optimisticDiscount).catch((bgErr) => {
           console.error("Storefront sync error:", bgErr);
         });
         return {
@@ -2413,8 +2431,8 @@ export const action = async ({ request }) => {
       if (channel === "mobile" || channel === "web") {
         await ensureChannelValidatorActive(admin, session?.shop).catch(() => {});
       }
-      // Background storefront sync so UI response is instant (< 300ms)
-      syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
+      // Background coalesced storefront sync so UI response is instant (< 300ms)
+      enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
       return {
         success: true,
         actionType: "CREATE_DISCOUNT",

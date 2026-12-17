@@ -1,3 +1,28 @@
+import {
+  BoundedTtlCache,
+  CoalescedShopTaskQueue,
+  executeShopifyGraphql,
+  runWithConcurrency,
+} from "./shopifyResilience.server.js";
+
+const storefrontSyncQueue = new CoalescedShopTaskQueue();
+
+/**
+ * Per-shop coalesced storefront sync: prevents concurrent catalog reconciliations
+ * from stampeding Shopify Admin API rate limits when multiple promos change rapidly.
+ */
+export function enqueueStorefrontSync(
+  shopKey,
+  admin,
+  optimisticDiscount = null,
+  modeOverride = null,
+  statusOverride = null,
+) {
+  return storefrontSyncQueue.enqueue(shopKey || "_default", () =>
+    syncAllDiscountsToStorefront(admin, optimisticDiscount, modeOverride, statusOverride),
+  );
+}
+
 // Helper to automatically sync discount percentage, min requirement, promo type, and title to product metafields
 export async function syncProductDiscountMetafield(admin, productGids, percent, minSpendStr, promoType, promoTitle, milestonesJson) {
   if (!productGids || !productGids.length) return;
@@ -427,8 +452,7 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
       }
     `;
 
-    const res = await admin.graphql(query);
-    const json = await res.json();
+    const json = await executeShopifyGraphql(admin, query);
     const shopId = json.data?.shop?.id || null;
     const shopCurrency = json.data?.shop?.currencyCode || "IDR";
     const discounts = json.data?.automaticDiscountNodes?.nodes || [];
@@ -942,7 +966,8 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
       let pageCount = 0;
       while (hasNextPage && pageCount < 10) {
         pageCount++;
-        const prodRes = await admin.graphql(
+        const prodJson = await executeShopifyGraphql(
+          admin,
           `#graphql
             query GetAllProductsForReconcile($cursor: String) {
               products(first: 250, after: $cursor) {
@@ -964,9 +989,8 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
               }
             }
           `,
-          { variables: { cursor } }
+          { variables: { cursor } },
         );
-        const prodJson = await prodRes.json();
         const pageNodes = prodJson.data?.products?.nodes || [];
         allProducts.push(...pageNodes);
         hasNextPage = Boolean(prodJson.data?.products?.pageInfo?.hasNextPage);
@@ -998,8 +1022,9 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
         }
 
         if (tagsToRemove.length > 0) {
-          staleTagOps.push(
-            admin.graphql(
+          staleTagOps.push(() =>
+            executeShopifyGraphql(
+              admin,
               `#graphql
                 mutation RemoveStaleTags($id: ID!, $tags: [String!]!) {
                   tagsRemove(id: $id, tags: $tags) {
@@ -1007,8 +1032,8 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
                   }
                 }
               `,
-              { variables: { id: pGid, tags: tagsToRemove } }
-            ).catch((e) => console.warn("RemoveStaleTags error:", e.message))
+              { variables: { id: pGid, tags: tagsToRemove } },
+            ).catch((e) => console.warn("RemoveStaleTags error:", e.message)),
           );
         }
 
@@ -1087,7 +1112,7 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
       }
 
       if (staleTagOps.length > 0) {
-        await Promise.all(staleTagOps);
+        await runWithConcurrency(staleTagOps, 4, (task) => task());
       }
 
       if (metafieldsToSet.length > 0) {
@@ -1111,15 +1136,11 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
         for (let i = 0; i < metafieldsToSet.length; i += 25) {
           chunks.push(metafieldsToSet.slice(i, i + 25));
         }
-        const runChunkWithRetry = async (chunk, attempt = 1) => {
+        await runWithConcurrency(chunks, 4, async (chunk) => {
           try {
-            const r = await admin.graphql(setMutation, { variables: { metafields: chunk } });
-            const rJson = await r.json();
-            const throttled = (rJson.errors || []).some((err) => err?.extensions?.code === "THROTTLED");
-            if (throttled && attempt < 4) {
-              await new Promise((res) => setTimeout(res, 600 * attempt));
-              return runChunkWithRetry(chunk, attempt + 1);
-            }
+            const rJson = await executeShopifyGraphql(admin, setMutation, {
+              variables: { metafields: chunk },
+            });
             if (rJson.errors?.length) {
               console.warn("metafieldsSet graphql errors:", rJson.errors.map((e) => e.message).join("; "));
             }
@@ -1127,17 +1148,9 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
               console.warn("metafieldsSet userErrors:", rJson.data.metafieldsSet.userErrors);
             }
           } catch (e) {
-            if (attempt < 3) {
-              await new Promise((res) => setTimeout(res, 500 * attempt));
-              return runChunkWithRetry(chunk, attempt + 1);
-            }
             console.warn("metafieldsSet batch error:", e.message);
           }
-        };
-        for (let i = 0; i < chunks.length; i += 4) {
-          const parallelBatch = chunks.slice(i, i + 4);
-          await Promise.all(parallelBatch.map((chunk) => runChunkWithRetry(chunk)));
-        }
+        });
       }
     } catch (reconcileErr) {
       console.warn("Product metafield reconcile warning:", reconcileErr.message);
@@ -1226,7 +1239,10 @@ export async function bulkAddShopifyRedeemCodes(admin, formData) {
   }
 }
 
-const activatedValidationShops = new Set();
+const activatedValidationShops = new BoundedTtlCache({
+  ttlMs: 6 * 60 * 60 * 1000,
+  maxEntries: 500,
+});
 
 /**
  * Ensures the app's `channel-validator` Cart & Checkout Validation function
@@ -1238,7 +1254,8 @@ export async function ensureChannelValidatorActive(admin, shopKey = "") {
   }
 
   try {
-    const listRes = await admin.graphql(
+    const listJson = await executeShopifyGraphql(
+      admin,
       `#graphql
       query AppValidations {
         validations(first: 20) {
@@ -1253,9 +1270,8 @@ export async function ensureChannelValidatorActive(admin, shopKey = "") {
             }
           }
         }
-      }`
+      }`,
     );
-    const listJson = await listRes.json();
     const nodes = listJson?.data?.validations?.nodes || [];
     const existing = nodes.find(
       (n) =>
@@ -1265,10 +1281,11 @@ export async function ensureChannelValidatorActive(admin, shopKey = "") {
 
     if (existing) {
       if (existing.enabled) {
-        if (shopKey) activatedValidationShops.add(shopKey);
+        if (shopKey) activatedValidationShops.set(shopKey, true);
         return { active: true, id: existing.id };
       }
-      const updRes = await admin.graphql(
+      const updJson = await executeShopifyGraphql(
+        admin,
         `#graphql
         mutation ValidationUpdate($id: ID!, $validation: ValidationUpdateInput!) {
           validationUpdate(id: $id, validation: $validation) {
@@ -1292,12 +1309,11 @@ export async function ensureChannelValidatorActive(admin, shopKey = "") {
               blockOnFailure: false,
             },
           },
-        }
+        },
       );
-      const updJson = await updRes.json();
       const updated = updJson?.data?.validationUpdate?.validation;
       if (updated?.enabled) {
-        if (shopKey) activatedValidationShops.add(shopKey);
+        if (shopKey) activatedValidationShops.set(shopKey, true);
         return { active: true, id: updated.id };
       }
       return {
@@ -1306,7 +1322,8 @@ export async function ensureChannelValidatorActive(admin, shopKey = "") {
       };
     }
 
-    const createRes = await admin.graphql(
+    const createJson = await executeShopifyGraphql(
+      admin,
       `#graphql
       mutation ValidationCreate($validation: ValidationCreateInput!) {
         validationCreate(validation: $validation) {
@@ -1332,12 +1349,11 @@ export async function ensureChannelValidatorActive(admin, shopKey = "") {
             blockOnFailure: false,
           },
         },
-      }
+      },
     );
-    const createJson = await createRes.json();
     const created = createJson?.data?.validationCreate?.validation;
     if (created?.id && created?.enabled) {
-      if (shopKey) activatedValidationShops.add(shopKey);
+      if (shopKey) activatedValidationShops.set(shopKey, true);
       return { active: true, id: created.id };
     }
     return {

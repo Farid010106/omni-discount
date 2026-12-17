@@ -1,4 +1,5 @@
 import { stripPromoChannelPrefix } from "./promoHelpers.js";
+import { executeShopifyGraphql } from "./shopifyResilience.server.js";
 
 export const ORDERS_DISCOUNT_QUERY = `#graphql
   query GetRecentOrderDiscounts($cursor: String) {
@@ -117,10 +118,9 @@ export async function fetchOrderDiscountCounts(admin, maxPages = 4) {
 
   try {
     for (let page = 0; page < maxPages; page++) {
-      const response = await admin.graphql(ORDERS_DISCOUNT_QUERY, {
+      const json = await executeShopifyGraphql(admin, ORDERS_DISCOUNT_QUERY, {
         variables: { cursor },
       });
-      const json = await response.json();
 
       if (Array.isArray(json?.errors) && json.errors.length > 0) {
         const classified = classifyOrdersQueryErrors(json.errors);
