@@ -20,6 +20,7 @@ import {
   getThemeSyncPaths,
   syncAllDiscountsToStorefront,
   bulkAddShopifyRedeemCodes,
+  ensureChannelValidatorActive,
 } from "../utils/promoStorefrontSync.server";
 import { fetchOrderDiscountCounts } from "../utils/promoOrderTracking.server";
 
@@ -664,12 +665,18 @@ export const loader = async ({ request }) => {
     .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
 
   const ordersPromise = fetchOrderDiscountCounts(admin);
+  const validationPromise = ensureChannelValidatorActive(admin, shopKey).catch(() => ({ active: false }));
   const mainQueryPromise = admin.graphql(activeQuery).catch((err) => {
     console.warn("Main discounts GraphQL query failed:", err?.message);
     return null;
   });
 
-  const [ordersStats, profilesJson, response] = await Promise.all([ordersPromise, checkoutProfilesPromise, mainQueryPromise]);
+  const [ordersStats, profilesJson, , response] = await Promise.all([
+    ordersPromise,
+    checkoutProfilesPromise,
+    validationPromise,
+    mainQueryPromise,
+  ]);
 
   const {
     orderCodeCounts = {},
@@ -2365,8 +2372,6 @@ export const action = async ({ request }) => {
         return { error: errors[0].message };
       }
 
-      // Background storefront sync so UI response is instant (< 300ms)
-      syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
       const createdId = resJson.data?.discountCodeBasicCreate?.codeDiscountNode?.id;
       const createMode = formData.get("mode")?.toString() || "live";
       if (createdId) {
@@ -2405,6 +2410,11 @@ export const action = async ({ request }) => {
           console.error("Failed to set discount_mode on createdId:", mErr);
         }
       }
+      if (channel === "mobile" || channel === "web") {
+        await ensureChannelValidatorActive(admin, session?.shop).catch(() => {});
+      }
+      // Background storefront sync so UI response is instant (< 300ms)
+      syncAllDiscountsToStorefront(admin).catch((err) => console.error("syncAllDiscountsToStorefront error:", err));
       return {
         success: true,
         actionType: "CREATE_DISCOUNT",

@@ -1225,3 +1225,127 @@ export async function bulkAddShopifyRedeemCodes(admin, formData) {
     return { error: "Gagal memanggil API Bulk Codes Shopify: " + bulkErr.message };
   }
 }
+
+const activatedValidationShops = new Set();
+
+/**
+ * Ensures the app's `channel-validator` Cart & Checkout Validation function
+ * is registered and enabled on the merchant's store (`Settings -> Checkout -> Checkout rules`).
+ */
+export async function ensureChannelValidatorActive(admin, shopKey = "") {
+  if (shopKey && activatedValidationShops.has(shopKey)) {
+    return { active: true, cached: true };
+  }
+
+  try {
+    const listRes = await admin.graphql(
+      `#graphql
+      query AppValidations {
+        validations(first: 20) {
+          nodes {
+            id
+            title
+            enabled
+            blockOnFailure
+            shopifyFunction {
+              id
+              apiType
+            }
+          }
+        }
+      }`
+    );
+    const listJson = await listRes.json();
+    const nodes = listJson?.data?.validations?.nodes || [];
+    const existing = nodes.find(
+      (n) =>
+        n?.shopifyFunction?.apiType === "cart_checkout_validation" ||
+        String(n?.title || "").toLowerCase().includes("omnipromo")
+    );
+
+    if (existing) {
+      if (existing.enabled) {
+        if (shopKey) activatedValidationShops.add(shopKey);
+        return { active: true, id: existing.id };
+      }
+      const updRes = await admin.graphql(
+        `#graphql
+        mutation ValidationUpdate($id: ID!, $validation: ValidationUpdateInput!) {
+          validationUpdate(id: $id, validation: $validation) {
+            validation {
+              id
+              enabled
+              blockOnFailure
+            }
+            userErrors {
+              field
+              message
+              code
+            }
+          }
+        }`,
+        {
+          variables: {
+            id: existing.id,
+            validation: {
+              enable: true,
+              blockOnFailure: false,
+            },
+          },
+        }
+      );
+      const updJson = await updRes.json();
+      const updated = updJson?.data?.validationUpdate?.validation;
+      if (updated?.enabled) {
+        if (shopKey) activatedValidationShops.add(shopKey);
+        return { active: true, id: updated.id };
+      }
+      return {
+        active: false,
+        error: updJson?.data?.validationUpdate?.userErrors?.[0]?.message || "Failed to enable validation",
+      };
+    }
+
+    const createRes = await admin.graphql(
+      `#graphql
+      mutation ValidationCreate($validation: ValidationCreateInput!) {
+        validationCreate(validation: $validation) {
+          validation {
+            id
+            title
+            enabled
+            blockOnFailure
+          }
+          userErrors {
+            field
+            message
+            code
+          }
+        }
+      }`,
+      {
+        variables: {
+          validation: {
+            functionHandle: "channel-validator",
+            title: "OmniPromo Channel Validator",
+            enable: true,
+            blockOnFailure: false,
+          },
+        },
+      }
+    );
+    const createJson = await createRes.json();
+    const created = createJson?.data?.validationCreate?.validation;
+    if (created?.id && created?.enabled) {
+      if (shopKey) activatedValidationShops.add(shopKey);
+      return { active: true, id: created.id };
+    }
+    return {
+      active: false,
+      error: createJson?.data?.validationCreate?.userErrors?.[0]?.message || "Failed to create validation",
+    };
+  } catch (err) {
+    console.warn("ensureChannelValidatorActive warning:", err?.message || err);
+    return { active: false, error: err?.message || "Unknown validation error" };
+  }
+}
