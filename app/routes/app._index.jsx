@@ -22,7 +22,7 @@ import {
   bulkAddShopifyRedeemCodes,
   ensureChannelValidatorActive,
 } from "../utils/promoStorefrontSync.server";
-import { BoundedTtlCache, executeShopifyGraphql } from "../utils/shopifyResilience.server";
+import { BoundedTtlCache, executeShopifyGraphql, runWithConcurrency } from "../utils/shopifyResilience.server";
 import { resolveOrderDiscountCounts } from "../utils/promoOrderTracking.server";
 import db from "../db.server";
 
@@ -1060,6 +1060,147 @@ export const action = async ({ request }) => {
       } catch (delErr) {
         return { error: delErr.message };
       }
+    }
+
+    // 1b. BULK DELETE DISCOUNTS (RATE-LIMIT SAFE CONCURRENCY)
+    if (actionType === "BULK_DELETE_DISCOUNTS") {
+      let ids = [];
+      try {
+        ids = JSON.parse(formData.get("ids")?.toString() || "[]");
+      } catch {
+        ids = [];
+      }
+      const realIds = (Array.isArray(ids) ? ids : []).filter(
+        (id) => typeof id === "string" && id.startsWith("gid://shopify/"),
+      );
+      if (realIds.length === 0) {
+        return { success: true, actionType, count: 0 };
+      }
+      let deletedCount = 0;
+      let firstError = "";
+      await runWithConcurrency(realIds, 4, async (id) => {
+        const isAuto = id.includes("DiscountAutomaticNode");
+        const mutation = isAuto
+          ? `#graphql
+              mutation BulkDeleteAutoDiscount($id: ID!) {
+                discountAutomaticDelete(id: $id) {
+                  deletedAutomaticDiscountId
+                  userErrors { field message }
+                }
+              }
+            `
+          : `#graphql
+              mutation BulkDeleteCodeDiscount($id: ID!) {
+                discountCodeDelete(id: $id) {
+                  deletedCodeDiscountId
+                  userErrors { field message }
+                }
+              }
+            `;
+        try {
+          const json = await executeShopifyGraphql(admin, mutation, { variables: { id } });
+          const uErrs =
+            json?.errors ||
+            json?.data?.discountAutomaticDelete?.userErrors ||
+            json?.data?.discountCodeDelete?.userErrors ||
+            [];
+          if (uErrs.length > 0) {
+            if (!firstError) firstError = uErrs[0].message;
+          } else {
+            deletedCount++;
+          }
+        } catch (err) {
+          if (!firstError) firstError = err.message;
+        }
+      });
+      await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+      if (deletedCount === 0 && firstError) {
+        return { error: firstError };
+      }
+      return { success: true, actionType, count: deletedCount, deletedIds: realIds };
+    }
+
+    // 1c. BULK SET STATUS (ACTIVE / DISABLED)
+    if (actionType === "BULK_SET_STATUS") {
+      let ids = [];
+      try {
+        ids = JSON.parse(formData.get("ids")?.toString() || "[]");
+      } catch {
+        ids = [];
+      }
+      const targetStatus = formData.get("targetStatus")?.toString()?.toUpperCase() === "ACTIVE" ? "ACTIVE" : "DISABLED";
+      const activate = targetStatus === "ACTIVE";
+      const realIds = (Array.isArray(ids) ? ids : []).filter(
+        (id) => typeof id === "string" && id.startsWith("gid://shopify/"),
+      );
+      if (realIds.length === 0) {
+        return { success: true, actionType, targetStatus, count: 0 };
+      }
+      let updatedCount = 0;
+      let firstError = "";
+      await runWithConcurrency(realIds, 4, async (id) => {
+        const isAuto = id.includes("DiscountAutomaticNode");
+        let mutation;
+        if (isAuto) {
+          mutation = activate
+            ? `#graphql
+                mutation BulkActivateAuto($id: ID!) {
+                  discountAutomaticActivate(id: $id) {
+                    automaticDiscountNode { id }
+                    userErrors { field message }
+                  }
+                }
+              `
+            : `#graphql
+                mutation BulkDeactivateAuto($id: ID!) {
+                  discountAutomaticDeactivate(id: $id) {
+                    automaticDiscountNode { id }
+                    userErrors { field message }
+                  }
+                }
+              `;
+        } else {
+          mutation = activate
+            ? `#graphql
+                mutation BulkActivateCode($id: ID!) {
+                  discountCodeActivate(id: $id) {
+                    codeDiscountNode { id }
+                    userErrors { field message }
+                  }
+                }
+              `
+            : `#graphql
+                mutation BulkDeactivateCode($id: ID!) {
+                  discountCodeDeactivate(id: $id) {
+                    codeDiscountNode { id }
+                    userErrors { field message }
+                  }
+                }
+              `;
+        }
+        try {
+          const json = await executeShopifyGraphql(admin, mutation, { variables: { id } });
+          const uErrs =
+            json?.errors ||
+            json?.data?.discountAutomaticActivate?.userErrors ||
+            json?.data?.discountAutomaticDeactivate?.userErrors ||
+            json?.data?.discountCodeActivate?.userErrors ||
+            json?.data?.discountCodeDeactivate?.userErrors ||
+            [];
+          if (uErrs.length > 0) {
+            if (!firstError) firstError = uErrs[0].message;
+          } else {
+            updatedCount++;
+          }
+        } catch (err) {
+          if (!firstError) firstError = err.message;
+        }
+      });
+      await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+      if (updatedCount === 0 && firstError) {
+        return { error: firstError };
+      }
+      return { success: true, actionType, targetStatus, count: updatedCount, updatedIds: realIds };
     }
 
     // 2. TOGGLE STATUS (ACTIVATE / DEACTIVATE)
@@ -2862,6 +3003,9 @@ export default function Index() {
 
   // Modern Enterprise Delete Confirmation Modal State
   const [deleteConfirmDiscount, setDeleteConfirmDiscount] = useState(null);
+  const [selectedBulkIds, setSelectedBulkIds] = useState([]);
+  const [isBulkStatusMenuOpen, setIsBulkStatusMenuOpen] = useState(false);
+  const [bulkDeleteConfirmIds, setBulkDeleteConfirmIds] = useState(null);
 
   // Helper to extract full product information (image, price, handle)
   const getProductDetails = (rawProd) => {
@@ -3824,6 +3968,21 @@ export default function Index() {
           ? "Discount successfully deleted from Shopify"
           : "Diskon berhasil dihapus dari Shopify"
       );
+    } else if (fetcher.data?.actionType === "BULK_DELETE_DISCOUNTS" && fetcher.data?.success) {
+      shopify.toast.show(
+        lang === "en"
+          ? `Deleted ${fetcher.data.count || 0} discount(s) from Shopify`
+          : `${fetcher.data.count || 0} diskon berhasil dihapus dari Shopify`
+      );
+      setSelectedBulkIds([]);
+    } else if (fetcher.data?.actionType === "BULK_SET_STATUS" && fetcher.data?.success) {
+      const activeLabel = fetcher.data.targetStatus === "ACTIVE" ? (lang === "en" ? "Active" : "Aktif") : (lang === "en" ? "Disabled" : "Nonaktif");
+      shopify.toast.show(
+        lang === "en"
+          ? `Updated ${fetcher.data.count || 0} discount(s) to ${activeLabel}`
+          : `${fetcher.data.count || 0} diskon diubah menjadi ${activeLabel}`
+      );
+      setSelectedBulkIds([]);
     } else if (fetcher.data?.actionType === "SAVE_DISPLAY_SETTINGS") {
       shopify.toast.show(
         lang === "en"
@@ -4939,6 +5098,62 @@ export default function Index() {
     );
   };
 
+  const handleToggleBulkSelectAll = () => {
+    const visibleIds = paginatedDiscounts.map((d) => d.id);
+    const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedBulkIds.includes(id));
+    if (allVisibleSelected) {
+      setSelectedBulkIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedBulkIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleToggleBulkRow = (id) => {
+    setSelectedBulkIds((prev) =>
+      prev.includes(id) ? prev.filter((itemId) => itemId !== id) : [...prev, id],
+    );
+  };
+
+  const handleBulkSetStatus = (targetStatus) => {
+    setIsBulkStatusMenuOpen(false);
+    if (selectedBulkIds.length === 0) return;
+    const idsSnapshot = [...selectedBulkIds];
+    const nextDisplayStatus = targetStatus === "ACTIVE" ? "ACTIVE" : "EXPIRED";
+    setStatusOverrides((prev) => {
+      const next = { ...prev };
+      for (const id of idsSnapshot) next[id] = nextDisplayStatus;
+      return next;
+    });
+    fetcher.submit(
+      {
+        actionType: "BULK_SET_STATUS",
+        ids: JSON.stringify(idsSnapshot),
+        targetStatus,
+      },
+      { method: "POST" },
+    );
+  };
+
+  const handleConfirmBulkDelete = () => {
+    if (!bulkDeleteConfirmIds || bulkDeleteConfirmIds.length === 0) return;
+    const idsToDelete = [...bulkDeleteConfirmIds];
+    setBulkDeleteConfirmIds(null);
+    setSelectedBulkIds([]);
+    setDeletedDiscountIds((prev) => Array.from(new Set([...prev, ...idsToDelete])));
+    const realIds = idsToDelete.filter((id) => typeof id === "string" && id.startsWith("gid://shopify/"));
+    if (realIds.length === 0) {
+      shopify?.toast?.show(lang === "en" ? "Discounts removed" : "Diskon berhasil dihapus");
+      return;
+    }
+    fetcher.submit(
+      {
+        actionType: "BULK_DELETE_DISCOUNTS",
+        ids: JSON.stringify(realIds),
+      },
+      { method: "POST" },
+    );
+  };
+
   const handleCopyCode = (promoCode) => {
     if (!promoCode || promoCode === "NO_CODE") return;
     try {
@@ -5959,58 +6174,204 @@ export default function Index() {
               </div>
 
               {/* Table */}
-              <div style={{ overflowX: "auto" }}>
-                <table style={{ width: "100%", minWidth: "980px", tableLayout: "fixed", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
+              <div style={{ overflowX: "auto", overflowY: "visible" }}>
+                <table style={{ width: "100%", minWidth: "1000px", tableLayout: "fixed", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
                   <colgroup>
-                    <col style={{ width: "26%" }} />
-                    <col style={{ width: "13%" }} />
+                    <col style={{ width: "42px" }} />
+                    <col style={{ width: "24%" }} />
+                    <col style={{ width: "12%" }} />
                     <col style={{ width: "15%" }} />
                     <col style={{ width: "14%" }} />
                     <col style={{ width: "10%" }} />
-                    <col style={{ width: "9%" }} />
-                    <col style={{ width: "13%" }} />
+                    <col style={{ width: "10%" }} />
+                    <col style={{ width: "12%" }} />
                   </colgroup>
                   <thead>
-                    <tr style={{ borderBottom: `1px solid ${theme.border}`, color: theme.textSecondary, fontWeight: 600, fontSize: "11px", letterSpacing: "0.03em", textTransform: "uppercase" }}>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colTitleCode}</th>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colChannel}</th>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colType}</th>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colAppliesTo}</th>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colStatus}</th>
-                      <th
-                        onClick={() => {
-                          if (sortBy !== "last_edited") {
-                            setSortBy("last_edited");
-                            setSortOrder("desc");
-                          } else {
-                            setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"));
-                          }
-                        }}
-                        style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap", cursor: "pointer", userSelect: "none" }}
-                        title={lang === "en" ? "Sort by date (newest/oldest)" : "Urutkan berdasarkan tanggal (terbaru/terlama)"}
-                      >
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                          {t.colCreated}
-                          {sortBy === "last_edited" && (
-                            <span style={{ fontSize: "10px", color: sortOrder === "desc" ? "#008060" : theme.textSecondary }}>
-                              {sortOrder === "desc" ? "▼" : "▲"}
+                    {selectedBulkIds.length > 0 ? (
+                      <tr style={{ background: isDarkMode ? "#1E293B" : "#F7F7F7", borderBottom: `1px solid ${theme.border}` }}>
+                        <th style={{ padding: "10px 12px", textAlign: "center", verticalAlign: "middle" }}>
+                          <input
+                            type="checkbox"
+                            aria-label="Select all discounts"
+                            checked={paginatedDiscounts.length > 0 && paginatedDiscounts.every((d) => selectedBulkIds.includes(d.id))}
+                            onChange={handleToggleBulkSelectAll}
+                            style={{ width: "16px", height: "16px", accentColor: "#1A1D20", cursor: "pointer", verticalAlign: "middle" }}
+                          />
+                        </th>
+                        <th colSpan={7} style={{ padding: "8px 12px", textAlign: "left", verticalAlign: "middle", fontWeight: 500 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "10px", position: "relative" }}>
+                            <span style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>
+                              {selectedBulkIds.length} {lang === "en" ? "selected" : "dipilih"}
                             </span>
-                          )}
-                        </span>
-                      </th>
-                      <th style={{ padding: "11px 12px", textAlign: "right", whiteSpace: "nowrap" }}>{t.colActions}</th>
-                    </tr>
+                            <div style={{ position: "relative" }}>
+                              <button
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => setIsBulkStatusMenuOpen((v) => !v)}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "6px",
+                                  padding: "5px 12px",
+                                  borderRadius: "8px",
+                                  fontSize: "12px",
+                                  fontWeight: 600,
+                                  background: theme.cardBg,
+                                  color: theme.textPrimary,
+                                  border: `1px solid ${theme.border}`,
+                                  cursor: "pointer",
+                                  boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                }}
+                              >
+                                <span>{lang === "en" ? "Set status" : "Ubah status"}</span>
+                                <span style={{ fontSize: "10px", opacity: 0.75 }}>▾</span>
+                              </button>
+                              {isBulkStatusMenuOpen && (
+                                <div
+                                  style={{
+                                    position: "absolute",
+                                    top: "calc(100% + 6px)",
+                                    left: 0,
+                                    zIndex: 50,
+                                    minWidth: "215px",
+                                    background: theme.cardBg,
+                                    border: `1px solid ${theme.border}`,
+                                    borderRadius: "10px",
+                                    boxShadow: "0 10px 25px rgba(0,0,0,0.14)",
+                                    padding: "6px",
+                                  }}
+                                >
+                                  <button
+                                    type="button"
+                                    onClick={() => handleBulkSetStatus("ACTIVE")}
+                                    style={{
+                                      width: "100%",
+                                      textAlign: "left",
+                                      padding: "8px 10px",
+                                      borderRadius: "7px",
+                                      border: "none",
+                                      background: "transparent",
+                                      cursor: "pointer",
+                                      display: "block",
+                                    }}
+                                    onMouseEnter={(e) => (e.currentTarget.style.background = theme.tableRowHover)}
+                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                                  >
+                                    <div style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>{lang === "en" ? "Active" : "Aktif"}</div>
+                                    <div style={{ fontSize: "11px", color: theme.textSecondary, marginTop: "2px" }}>
+                                      {lang === "en" ? "Live on your storefront" : "Aktif di toko Anda"}
+                                    </div>
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleBulkSetStatus("DISABLED")}
+                                    style={{
+                                      width: "100%",
+                                      textAlign: "left",
+                                      padding: "8px 10px",
+                                      borderRadius: "7px",
+                                      border: "none",
+                                      background: "transparent",
+                                      cursor: "pointer",
+                                      display: "block",
+                                    }}
+                                    onMouseEnter={(e) => (e.currentTarget.style.background = theme.tableRowHover)}
+                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+                                  >
+                                    <div style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>{lang === "en" ? "Disabled" : "Nonaktif"}</div>
+                                    <div style={{ fontSize: "11px", color: theme.textSecondary, marginTop: "2px" }}>
+                                      {lang === "en" ? "Hidden from your storefront" : "Disembunyikan dari toko"}
+                                    </div>
+                                  </button>
+                                </div>
+                              )}
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isLoading}
+                              onClick={() => {
+                                setIsBulkStatusMenuOpen(false);
+                                setBulkDeleteConfirmIds([...selectedBulkIds]);
+                              }}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                padding: "5px 12px",
+                                borderRadius: "8px",
+                                fontSize: "12px",
+                                fontWeight: 700,
+                                background: theme.cardBg,
+                                color: isDarkMode ? "#F87171" : "#B91C1C",
+                                border: `1px solid ${theme.border}`,
+                                cursor: "pointer",
+                                boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                              }}
+                            >
+                              {lang === "en" ? "Delete" : "Hapus"}
+                            </button>
+                          </div>
+                        </th>
+                      </tr>
+                    ) : (
+                      <tr style={{ borderBottom: `1px solid ${theme.border}`, color: theme.textSecondary, fontWeight: 600, fontSize: "11px", letterSpacing: "0.03em", textTransform: "uppercase" }}>
+                        <th style={{ padding: "11px 12px", textAlign: "center", verticalAlign: "middle" }}>
+                          <input
+                            type="checkbox"
+                            aria-label="Select all discounts"
+                            checked={paginatedDiscounts.length > 0 && paginatedDiscounts.every((d) => selectedBulkIds.includes(d.id))}
+                            onChange={handleToggleBulkSelectAll}
+                            style={{ width: "16px", height: "16px", accentColor: "#1A1D20", cursor: "pointer", verticalAlign: "middle" }}
+                          />
+                        </th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colTitleCode}</th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colChannel}</th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colType}</th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colAppliesTo}</th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colStatus}</th>
+                        <th
+                          onClick={() => {
+                            if (sortBy !== "last_edited") {
+                              setSortBy("last_edited");
+                              setSortOrder("desc");
+                            } else {
+                              setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"));
+                            }
+                          }}
+                          style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap", cursor: "pointer", userSelect: "none" }}
+                          title={lang === "en" ? "Sort by date (newest/oldest)" : "Urutkan berdasarkan tanggal (terbaru/terlama)"}
+                        >
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                            {t.colCreated}
+                            {sortBy === "last_edited" && (
+                              <span style={{ fontSize: "10px", color: sortOrder === "desc" ? "#008060" : theme.textSecondary }}>
+                                {sortOrder === "desc" ? "▼" : "▲"}
+                              </span>
+                            )}
+                          </span>
+                        </th>
+                        <th style={{ padding: "11px 12px", textAlign: "right", whiteSpace: "nowrap" }}>{t.colActions}</th>
+                      </tr>
+                    )}
                   </thead>
                   <tbody>
                     {filteredDiscounts.length === 0 ? (
                       <tr>
-                        <td colSpan={7} style={{ textAlign: "center", padding: "40px", color: theme.textSecondary }}>
+                        <td colSpan={8} style={{ textAlign: "center", padding: "40px", color: theme.textSecondary }}>
                           {t.noDiscountsMatch}
                         </td>
                       </tr>
                     ) : (
                       paginatedDiscounts.map((item) => (
-                        <tr key={item.id} style={{ borderBottom: `1px solid ${theme.subtleBorder}` }}>
+                        <tr key={item.id} style={{ borderBottom: `1px solid ${theme.subtleBorder}`, background: selectedBulkIds.includes(item.id) ? (isDarkMode ? "rgba(59, 130, 246, 0.08)" : "#F8FAFC") : "transparent" }}>
+                          <td style={{ padding: "12px", textAlign: "center", verticalAlign: "middle" }}>
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${item.title || item.code}`}
+                              checked={selectedBulkIds.includes(item.id)}
+                              onChange={() => handleToggleBulkRow(item.id)}
+                              style={{ width: "16px", height: "16px", accentColor: "#1A1D20", cursor: "pointer", verticalAlign: "middle" }}
+                            />
+                          </td>
                           <td style={{ padding: "12px", fontWeight: 600, textAlign: "left", verticalAlign: "middle" }}>
                             <div style={{ color: theme.textPrimary, marginBottom: "4px", fontSize: "13px", wordBreak: "break-word" }}>
                               {cleanPromoTitle(item.cleanTitle || item.title)}
@@ -6435,7 +6796,6 @@ export default function Index() {
                                       alignItems: "center",
                                       justifyContent: "center",
                                       border: "none",
-                                      borderRight: `1px solid ${isDarkMode ? "#334155" : "#e2e8f0"}`,
                                       background: isRowToggling ? (isDarkMode ? "#334155" : "#f1f5f9") : "transparent",
                                       color: isActive ? (isDarkMode ? "#cbd5e1" : "#374151") : (isDarkMode ? "#f87171" : "#dc2626"),
                                       cursor: isRowToggling ? "wait" : "pointer",
@@ -6475,50 +6835,7 @@ export default function Index() {
                                   </button>
                                 );
                               })()}
-                              {/* 4. Delete Offer (Trash Icon) */}
-                              <button
-                                type="button"
-                                onClick={() => handleDeleteDiscount(item)}
-                                disabled={isLoading || Boolean(processingState)}
-                                title={t.btnDeleteOffer || (lang === "en" ? "Delete offer" : "Hapus penawaran")}
-                                style={{
-                                  width: "36px",
-                                  height: "32px",
-                                  display: "inline-flex",
-                                  alignItems: "center",
-                                  justifyContent: "center",
-                                  border: "none",
-                                  background: "transparent",
-                                  color: isDarkMode ? "#94a3b8" : "#64748b",
-                                  cursor: "pointer",
-                                  padding: 0,
-                                  transition: "background 0.15s ease, color 0.15s ease",
-                                }}
-                                onMouseEnter={(e) => {
-                                  e.currentTarget.style.background = isDarkMode ? "rgba(239, 68, 68, 0.16)" : "#fef2f2";
-                                  e.currentTarget.style.color = isDarkMode ? "#f87171" : "#dc2626";
-                                }}
-                                onMouseLeave={(e) => {
-                                  e.currentTarget.style.background = "transparent";
-                                  e.currentTarget.style.color = isDarkMode ? "#94a3b8" : "#64748b";
-                                }}
-                              >
-                                <svg
-                                  width="15"
-                                  height="15"
-                                  viewBox="0 0 24 24"
-                                  fill="none"
-                                  stroke="currentColor"
-                                  strokeWidth="2"
-                                  strokeLinecap="round"
-                                  strokeLinejoin="round"
-                                >
-                                  <polyline points="3 6 5 6 21 6" />
-                                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
-                                  <line x1="10" y1="11" x2="10" y2="17" />
-                                  <line x1="14" y1="11" x2="14" y2="17" />
-                                </svg>
-                              </button>
+
                             </div>
                           </td>
                         </tr>
@@ -10804,6 +11121,78 @@ export default function Index() {
           title={title}
           viewingProductsDiscount={viewingProductsDiscount}
         />
+        {/* BULK DELETE CONFIRMATION MODAL */}
+        {bulkDeleteConfirmIds && bulkDeleteConfirmIds.length > 0 && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 1000,
+              background: "rgba(15, 23, 42, 0.55)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "16px",
+            }}
+            onClick={() => setBulkDeleteConfirmIds(null)}
+          >
+            <div
+              style={{
+                background: theme.cardBg,
+                border: `1px solid ${theme.border}`,
+                borderRadius: "14px",
+                maxWidth: "420px",
+                width: "100%",
+                padding: "24px",
+                boxShadow: "0 20px 40px rgba(0,0,0,0.22)",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 style={{ margin: "0 0 8px 0", fontSize: "16px", fontWeight: 700, color: theme.textPrimary }}>
+                {lang === "en" ? `Delete ${bulkDeleteConfirmIds.length} discount(s)?` : `Hapus ${bulkDeleteConfirmIds.length} diskon terpilih?`}
+              </h3>
+              <p style={{ margin: "0 0 20px 0", fontSize: "13px", color: theme.textSecondary, lineHeight: 1.5 }}>
+                {lang === "en"
+                  ? "This action cannot be undone. Selected discounts will be permanently removed from Shopify."
+                  : "Tindakan ini tidak dapat dibatalkan. Diskon yang dipilih akan dihapus permanen dari Shopify."}
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                <button
+                  type="button"
+                  onClick={() => setBulkDeleteConfirmIds(null)}
+                  style={{
+                    background: theme.cardBg,
+                    border: `1px solid ${theme.border}`,
+                    color: theme.textPrimary,
+                    padding: "8px 16px",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {t.btnCancel}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmBulkDelete}
+                  style={{
+                    background: "#DC2626",
+                    border: "none",
+                    color: "#FFFFFF",
+                    padding: "8px 18px",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {lang === "en" ? "Delete" : "Hapus"}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {/* INVISIBLE CLICK SHIELD WHILE TOP SHOPIFY TOAST SHOWS PROCESSING STATUS */}
         {processingState && (
           <div
