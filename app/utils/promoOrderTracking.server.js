@@ -1,5 +1,6 @@
 import { stripPromoChannelPrefix } from "./promoHelpers.js";
 import { executeShopifyGraphql } from "./shopifyResilience.server.js";
+import { loadWebhookDiscountCounts } from "./webhookOrderAnalytics.server.js";
 
 export const ORDERS_DISCOUNT_QUERY = `#graphql
   query GetRecentOrderDiscounts($cursor: String) {
@@ -155,4 +156,30 @@ export async function fetchOrderDiscountCounts(admin, maxPages = 4) {
     ordersScopeMissing,
     orderProtectedDataMissing,
   };
+}
+
+/**
+ * Resolves discount redemption counts from webhook-backed DB counters first (< 10ms SQL,
+ * unbounded order volume during Flash Sales), falling back to GraphQL polling when no
+ * webhook records exist yet for the shop.
+ */
+export async function resolveOrderDiscountCounts(admin, db, shop, maxPages = 4) {
+  try {
+    const dbStats = await loadWebhookDiscountCounts(db, shop);
+    if (dbStats?.hasWebhookData) {
+      return {
+        orderCodeCounts: dbStats.orderCodeCounts,
+        orderAutoTitleCounts: dbStats.orderAutoTitleCounts,
+        orderAutoCleanTitleCounts: dbStats.orderAutoCleanTitleCounts,
+        ordersScopeMissing: false,
+        orderProtectedDataMissing: false,
+        source: "webhook_db",
+      };
+    }
+  } catch (err) {
+    console.warn("loadWebhookDiscountCounts fallback:", err?.message || err);
+  }
+
+  const gqlStats = await fetchOrderDiscountCounts(admin, maxPages);
+  return { ...gqlStats, source: "graphql_poll" };
 }

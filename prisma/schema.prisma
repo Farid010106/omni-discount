@@ -31,4 +31,48 @@ model Session {
   emailVerified Boolean?  @default(false)
   refreshToken        String?
   refreshTokenExpires DateTime?
+
+  @@index([shop])
+}
+
+model DiscountDailyStat {
+  id        Int      @id @default(autoincrement())
+  shop      String
+  statKey   String
+  kind      String
+  count     Int      @default(0)
+  updatedAt DateTime @updatedAt
+
+  @@unique([shop, statKey, kind])
+  @@index([shop])
+}
+
+model ProcessedOrderWebhook {
+  id               String   @id
+  shop             String
+  orderId          String
+  topic            String
+  discountKeysJson String
+  processedAt      DateTime @default(now())
+
+  @@unique([shop, orderId, topic])
+  @@index([shop])
+}
+
+model SyncJob {
+  id          String    @id
+  shop        String
+  status      String    @default("PENDING")
+  payloadJson String?
+  attempts    Int       @default(0)
+  maxAttempts Int       @default(5)
+  runAfter    DateTime  @default(now())
+  lockedAt    DateTime?
+  lockedBy    String?
+  lastError   String?
+  createdAt   DateTime  @default(now())
+  updatedAt   DateTime  @updatedAt
+
+  @@index([shop, status])
+  @@index([status, runAfter])
 }

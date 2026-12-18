@@ -1,0 +1,39 @@
+query CartLinesDiscountsGenerateRunInput {
+  cart {
+    attribute(key: "_channel") {
+      value
+    }
+    buyerIdentity {
+      customer {
+        hasAnyTag(tags: ["mobile_app_user"])
+      }
+    }
+    lines {
+      id
+      quantity
+      cost {
+        subtotalAmount {
+          amount
+        }
+      }
+      merchandise {
+        __typename
+        ... on ProductVariant {
+          id
+          product {
+            id
+          }
+        }
+      }
+    }
+  }
+  discount {
+    discountClasses
+    metafield(namespace: "custom", key: "channel_config") {
+      value
+    }
+    modeMeta: metafield(namespace: "custom", key: "discount_mode") {
+      value
+    }
+  }
+}

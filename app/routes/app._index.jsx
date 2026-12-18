@@ -23,7 +23,8 @@ import {
   ensureChannelValidatorActive,
 } from "../utils/promoStorefrontSync.server";
 import { BoundedTtlCache, executeShopifyGraphql } from "../utils/shopifyResilience.server";
-import { fetchOrderDiscountCounts } from "../utils/promoOrderTracking.server";
+import { resolveOrderDiscountCounts } from "../utils/promoOrderTracking.server";
+import db from "../db.server";
 
 export { stripPromoChannelPrefix };
 
@@ -211,8 +212,20 @@ export const loader = async ({ request }) => {
           promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
             value
           }
+          channelConfigMeta: metafield(namespace: "custom", key: "channel_config") {
+            value
+          }
           automaticDiscount {
             __typename
+            ... on DiscountAutomaticApp {
+              title
+              status
+              startsAt
+              createdAt
+              endsAt
+              asyncUsageCount
+              discountClasses
+            }
             ... on DiscountAutomaticBasic {
               title
               status
@@ -522,8 +535,20 @@ export const loader = async ({ request }) => {
           promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
             value
           }
+          channelConfigMeta: metafield(namespace: "custom", key: "channel_config") {
+            value
+          }
           automaticDiscount {
             __typename
+            ... on DiscountAutomaticApp {
+              title
+              status
+              startsAt
+              createdAt
+              endsAt
+              asyncUsageCount
+              discountClasses
+            }
             ... on DiscountAutomaticBasic {
               title
               status
@@ -676,7 +701,7 @@ export const loader = async ({ request }) => {
   const cachedOrdersStats = ordersAnalyticsCache.get(shopKey);
   const ordersPromise = cachedOrdersStats
     ? Promise.resolve(cachedOrdersStats)
-    : fetchOrderDiscountCounts(admin).then((stats) => {
+    : resolveOrderDiscountCounts(admin, db, shopKey).then((stats) => {
         if (stats && !stats.ordersScopeMissing) {
           ordersAnalyticsCache.set(shopKey, stats);
         }
@@ -879,7 +904,24 @@ export const loader = async ({ request }) => {
           let autoMinReqType = "none";
           let autoMinReqValue = "0";
           const autoMinReq = disc.minimumRequirement;
-          if (isBxgyNode) {
+          if (disc.__typename === "DiscountAutomaticApp" && node?.channelConfigMeta?.value) {
+            try {
+              const appCfg = JSON.parse(node.channelConfigMeta.value);
+              if (appCfg?.minRequirementType === "quantity" && Number(appCfg.minRequirementValue) > 0) {
+                autoMinQty = parseInt(appCfg.minRequirementValue, 10);
+                autoMinReqText = `Min. ${autoMinQty} items`;
+                autoMinReqType = "quantity";
+                autoMinReqValue = String(autoMinQty);
+              } else if (appCfg?.minRequirementType === "subtotal" && Number(appCfg.minRequirementValue) > 0) {
+                const amt = parseFloat(appCfg.minRequirementValue);
+                autoMinReqText = `Min. Rp ${amt.toLocaleString("id-ID")}`;
+                autoMinReqType = "subtotal";
+                autoMinReqValue = String(amt);
+              }
+            } catch {
+              /* ignore malformed JSON */
+            }
+          } else if (isBxgyNode) {
             const buyAmt = disc.customerBuys?.value?.amount;
             const buyQty = disc.customerBuys?.value?.quantity;
             if (buyAmt) {
@@ -1925,6 +1967,93 @@ export const action = async ({ request }) => {
         const isAuto = editId.includes("DiscountAutomaticNode") || discountMethod === "automatic";
 
         if (isAuto) {
+          let isAppFunctionNode = false;
+          try {
+            const typeCheckJson = await executeShopifyGraphql(
+              admin,
+              `#graphql
+                query CheckAutoNodeType($id: ID!) {
+                  discountNode(id: $id) {
+                    discount {
+                      __typename
+                    }
+                  }
+                }
+              `,
+              { variables: { id: editId } },
+            );
+            isAppFunctionNode = typeCheckJson?.data?.discountNode?.discount?.__typename === "DiscountAutomaticApp";
+          } catch {
+            isAppFunctionNode = false;
+          }
+
+          if (isAppFunctionNode) {
+            try {
+              const updatedChannelCfg = {
+                channel: channel || "all",
+                mode,
+                title: title || finalTitle || "Diskon Otomatis",
+                discountType: isPercentage ? "percentage" : "fixed",
+                value: discountValue,
+                minRequirementType: minReqType,
+                minRequirementValue: minReqValue,
+                appliesTo,
+                productIds: appliesTo === "specific" ? productGids : [],
+              };
+              const appUpdateJson = await executeShopifyGraphql(
+                admin,
+                `#graphql
+                  mutation UpdateChannelAutomaticAppDiscount($id: ID!, $automaticAppDiscount: DiscountAutomaticAppInput!) {
+                    discountAutomaticAppUpdate(id: $id, automaticAppDiscount: $automaticAppDiscount) {
+                      automaticAppDiscount {
+                        discountId
+                        title
+                        status
+                      }
+                      userErrors {
+                        field
+                        message
+                      }
+                    }
+                  }
+                `,
+                {
+                  variables: {
+                    id: editId,
+                    automaticAppDiscount: {
+                      title: finalTitle,
+                      discountClasses: appliesTo === "all" ? ["ORDER", "PRODUCT"] : ["PRODUCT"],
+                      combinesWith,
+                      metafields: [
+                        {
+                          namespace: "custom",
+                          key: "channel_config",
+                          type: "json",
+                          value: JSON.stringify(updatedChannelCfg),
+                        },
+                      ],
+                    },
+                  },
+                },
+              );
+              const appUpdErrors = appUpdateJson?.data?.discountAutomaticAppUpdate?.userErrors || [];
+              if (appUpdErrors.length > 0) {
+                return { error: appUpdErrors[0].message };
+              }
+              await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+              return {
+                success: true,
+                actionType: "UPDATE_DISCOUNT",
+                updatedTitle: title || "Diskon Otomatis",
+                updatedId: editId,
+                isAutomatic: true,
+                channelScopedFunction: true,
+              };
+            } catch (appUpdErr) {
+              return { error: "Gagal memperbarui Channel Automatic Discount Function: " + appUpdErr.message };
+            }
+          }
+
           const updateAutoMutation = `#graphql
           mutation UpdateCustomAutomaticDiscount($id: ID!, $automaticBasicDiscount: DiscountAutomaticBasicInput!) {
             discountAutomaticBasicUpdate(id: $id, automaticBasicDiscount: $automaticBasicDiscount) {
@@ -2176,8 +2305,93 @@ export const action = async ({ request }) => {
       }
     }
 
-    // IF AUTOMATIC DISCOUNT (NO CODE NEEDED - TIERED, COMBINED, SHIPPING, ETC.)
+    // IF AUTOMATIC DISCOUNT (NO CODE NEEDED - TIERED, COMBINED, SHIPPING, OR CHANNEL-SCOPED FUNCTION)
     if (discountMethod === "automatic") {
+      const useChannelFunction = (channel === "mobile" || channel === "web") && promoTemplate !== "shipping_discount";
+      const autoCreateMode = formData.get("mode")?.toString() || "live";
+      const channelFnConfig = {
+        channel,
+        mode: autoCreateMode,
+        title: title || finalTitle || "Diskon Otomatis",
+        discountType: isPercentage ? "percentage" : "fixed",
+        value: discountValue,
+        minRequirementType: minReqType,
+        minRequirementValue: minReqValue,
+        appliesTo,
+        productIds: appliesTo === "specific" ? productGids : [],
+      };
+
+      if (useChannelFunction) {
+        try {
+          const createAppAutoMutation = `#graphql
+            mutation CreateChannelAutomaticAppDiscount($automaticAppDiscount: DiscountAutomaticAppInput!) {
+              discountAutomaticAppCreate(automaticAppDiscount: $automaticAppDiscount) {
+                automaticAppDiscount {
+                  discountId
+                  title
+                  status
+                }
+                userErrors {
+                  field
+                  message
+                }
+              }
+            }
+          `;
+          const appDiscountRes = await admin.graphql(createAppAutoMutation, {
+            variables: {
+              automaticAppDiscount: {
+                title: finalTitle,
+                functionHandle: "omnipromo-channel-discount",
+                startsAt: new Date().toISOString(),
+                discountClasses: appliesTo === "all" ? ["ORDER", "PRODUCT"] : ["PRODUCT"],
+                combinesWith,
+                metafields: [
+                  {
+                    namespace: "custom",
+                    key: "channel_config",
+                    type: "json",
+                    value: JSON.stringify(channelFnConfig),
+                  },
+                  {
+                    namespace: "custom",
+                    key: "discount_mode",
+                    type: "single_line_text_field",
+                    value: autoCreateMode,
+                  },
+                  {
+                    namespace: "custom",
+                    key: "channel",
+                    type: "single_line_text_field",
+                    value: channel,
+                  },
+                ],
+              },
+            },
+          });
+          const appDiscountJson = await appDiscountRes.json();
+          const appErrors = appDiscountJson.data?.discountAutomaticAppCreate?.userErrors || [];
+          if (appErrors.length > 0) {
+            return { error: appErrors[0].message };
+          }
+          const createdAppId = appDiscountJson.data?.discountAutomaticAppCreate?.automaticAppDiscount?.discountId;
+          await enqueueStorefrontSync(actionShopKey, admin).catch((bgErr) => {
+            console.error("Storefront sync error:", bgErr);
+          });
+          return {
+            success: true,
+            actionType: "CREATE_DISCOUNT",
+            createdTitle: title || "Diskon Otomatis",
+            createdId: createdAppId,
+            mode: autoCreateMode,
+            isAutomatic: true,
+            channelScopedFunction: true,
+          };
+        } catch (fnErr) {
+          return { error: "Gagal membuat Channel Automatic Discount Function: " + fnErr.message };
+        }
+      }
+
       const createAutoMutation = `#graphql
       mutation CreateCustomAutomaticDiscount($automaticBasicDiscount: DiscountAutomaticBasicInput!) {
         discountAutomaticBasicCreate(automaticBasicDiscount: $automaticBasicDiscount) {

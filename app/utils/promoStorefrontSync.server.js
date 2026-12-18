@@ -1,3 +1,5 @@
+import db from "../db.server.js";
+import { enqueuePersistentSyncJob } from "./syncJobQueue.server.js";
 import {
   BoundedTtlCache,
   CoalescedShopTaskQueue,
@@ -8,17 +10,27 @@ import {
 const storefrontSyncQueue = new CoalescedShopTaskQueue();
 
 /**
- * Per-shop coalesced storefront sync: prevents concurrent catalog reconciliations
- * from stampeding Shopify Admin API rate limits when multiple promos change rapidly.
+ * Per-shop coalesced storefront sync:
+ * - When `ENABLE_EXTERNAL_WORKER=true`, enqueues a coalesced persistent `SyncJob` for the dedicated
+ *   worker process (`scripts/worker.mjs`) so HTTP responses return immediately.
+ * - Otherwise, runs inline via in-process `CoalescedShopTaskQueue` (single-container / `shopify app dev`).
  */
-export function enqueueStorefrontSync(
+export async function enqueueStorefrontSync(
   shopKey,
   admin,
   optimisticDiscount = null,
   modeOverride = null,
   statusOverride = null,
 ) {
-  return storefrontSyncQueue.enqueue(shopKey || "_default", () =>
+  const normalizedShop = shopKey || "_default";
+  if (process.env.ENABLE_EXTERNAL_WORKER === "true" && normalizedShop !== "_default") {
+    return enqueuePersistentSyncJob(db, normalizedShop, {
+      optimisticDiscount,
+      modeOverride,
+      statusOverride,
+    });
+  }
+  return storefrontSyncQueue.enqueue(normalizedShop, () =>
     syncAllDiscountsToStorefront(admin, optimisticDiscount, modeOverride, statusOverride),
   );
 }
@@ -269,8 +281,15 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
             promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
               value
             }
+            channelConfigMeta: metafield(namespace: "custom", key: "channel_config") {
+              value
+            }
             automaticDiscount {
               __typename
+              ... on DiscountAutomaticApp {
+                title
+                status
+              }
               ... on DiscountAutomaticBasic {
                 title
                 status
@@ -562,7 +581,17 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
       if (resolveDiscountChannel(node, auto.title) === "mobile") continue;
 
       let percent = 0;
-      if (auto.customerGets?.value?.percentage) {
+      let appCfg = null;
+      if (auto.__typename === "DiscountAutomaticApp" && node.channelConfigMeta?.value) {
+        try {
+          appCfg = JSON.parse(node.channelConfigMeta.value);
+        } catch {
+          appCfg = null;
+        }
+      }
+      if (appCfg && typeof appCfg === "object") {
+        percent = Math.round(Number(appCfg.value || 0));
+      } else if (auto.customerGets?.value?.percentage) {
         percent = Math.round(auto.customerGets.value.percentage * 100);
       } else if (auto.customerGets?.value?.effect?.percentage) {
         percent = Math.round(auto.customerGets.value.effect.percentage * 100);
@@ -575,7 +604,11 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
       const buyQty = String(auto.customerBuys?.value?.quantity || "1");
       const getQty = String(auto.customerGets?.value?.quantity?.quantity || "1");
       let minReq = "";
-      if (auto.minimumRequirement?.greaterThanOrEqualToSubtotal) {
+      if (appCfg?.minRequirementType === "subtotal" && Number(appCfg.minRequirementValue) > 0) {
+        minReq = "Rp " + Number(appCfg.minRequirementValue).toLocaleString("id-ID");
+      } else if (appCfg?.minRequirementType === "quantity" && Number(appCfg.minRequirementValue) > 0) {
+        minReq = appCfg.minRequirementValue + " item";
+      } else if (auto.minimumRequirement?.greaterThanOrEqualToSubtotal) {
         const num = parseInt(auto.minimumRequirement.greaterThanOrEqualToSubtotal.amount);
         minReq = "Rp " + num.toLocaleString("id-ID");
       } else if (auto.minimumRequirement?.greaterThanOrEqualToQuantity) {
@@ -592,7 +625,10 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
 
       const title = auto.title.replace(/\[.*?\]\s*/g, "").replace(/ - American Tourister/g, "").trim();
 
-      const products = auto.customerGets?.items?.products?.nodes || [];
+      const products =
+        appCfg?.appliesTo === "specific" && Array.isArray(appCfg?.productIds)
+          ? appCfg.productIds.map((id) => ({ id, title: String(id).split("/").pop() || String(id) }))
+          : auto.customerGets?.items?.products?.nodes || [];
       const lowerTitle = title.toLowerCase();
       const promoTemplateMetaVal = (node.promoTemplateMeta?.value || "").toLowerCase();
       const isCheckoutGiftOnly =
