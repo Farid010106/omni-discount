@@ -1076,7 +1076,7 @@ export const action = async ({ request }) => {
       if (normalizedItems.length === 0) {
         return { success: true, actionType, count: 0 };
       }
-      const realIds = normalizedItems.map((e) => e.id);
+      const deletedIds = [];
       let deletedCount = 0;
       let firstError = "";
       await runWithConcurrency(normalizedItems, 4, async ({ id, isAutomatic }) => {
@@ -1109,6 +1109,7 @@ export const action = async ({ request }) => {
             if (!firstError) firstError = uErrs[0].message;
           } else {
             deletedCount++;
+            deletedIds.push(id);
           }
         } catch (err) {
           if (!firstError) firstError = err.message;
@@ -1118,7 +1119,7 @@ export const action = async ({ request }) => {
       if (deletedCount === 0 && firstError) {
         return { error: firstError };
       }
-      return { success: true, actionType, count: deletedCount, deletedIds: realIds };
+      return { success: true, actionType, count: deletedCount, deletedIds };
     }
 
     // 1c. BULK SET STATUS (ACTIVE / DISABLED)
@@ -1137,7 +1138,7 @@ export const action = async ({ request }) => {
       if (normalizedItems.length === 0) {
         return { success: true, actionType, targetStatus, count: 0 };
       }
-      const realIds = normalizedItems.map((e) => e.id);
+      const updatedIds = [];
       let updatedCount = 0;
       let firstError = "";
       await runWithConcurrency(normalizedItems, 4, async ({ id, isAutomatic }) => {
@@ -1193,6 +1194,7 @@ export const action = async ({ request }) => {
             if (!firstError) firstError = uErrs[0].message;
           } else {
             updatedCount++;
+            updatedIds.push(id);
           }
         } catch (err) {
           if (!firstError) firstError = err.message;
@@ -1202,7 +1204,7 @@ export const action = async ({ request }) => {
       if (updatedCount === 0 && firstError) {
         return { error: firstError };
       }
-      return { success: true, actionType, targetStatus, count: updatedCount, updatedIds: realIds };
+      return { success: true, actionType, targetStatus, count: updatedCount, updatedIds };
     }
 
     // 2. TOGGLE STATUS (ACTIVATE / DEACTIVATE)
@@ -5139,7 +5141,29 @@ export default function Index() {
   const handleOpenBulkStatusConfirm = (targetStatus) => {
     setIsBulkStatusMenuOpen(false);
     if (selectedBulkIds.length === 0) return;
-    setBulkStatusConfirm({ targetStatus, ids: [...selectedBulkIds] });
+    const selectedItems = selectedBulkIds
+      .map((id) => (effectiveDiscounts || []).find((d) => d.id === id))
+      .filter(Boolean);
+    const wantActive = targetStatus === "ACTIVE";
+    const actionableIds = selectedItems
+      .filter((d) => {
+        const itemActive = d.status === "ACTIVE" || d.status === "TEST_MODE";
+        return wantActive ? !itemActive : itemActive;
+      })
+      .map((d) => d.id);
+    const skippedCount = selectedItems.length - actionableIds.length;
+    if (actionableIds.length === 0) {
+      try {
+        shopify?.toast?.show(
+          wantActive
+            ? (lang === "en" ? "⚠️ Selected promotion(s) are already Active." : "⚠️ Promosi yang dipilih sudah berstatus Aktif.")
+            : (lang === "en" ? "⚠️ Selected promotion(s) are already Disabled." : "⚠️ Promosi yang dipilih sudah berstatus Nonaktif."),
+          { isError: true, duration: 3000 },
+        );
+      } catch (e) { }
+      return;
+    }
+    setBulkStatusConfirm({ targetStatus, ids: actionableIds, skippedCount });
   };
 
   const handleConfirmBulkSetStatus = () => {
@@ -11233,7 +11257,7 @@ export default function Index() {
                       ? `Disable ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""}?`
                       : `Nonaktifkan ${bulkStatusConfirm.ids.length} promosi?`)}
               </h3>
-              <p style={{ margin: "0 0 22px 0", fontSize: "13px", color: theme.textSecondary, lineHeight: 1.5 }}>
+              <p style={{ margin: "0 0 14px 0", fontSize: "13px", color: theme.textSecondary, lineHeight: 1.5 }}>
                 {bulkStatusConfirm.targetStatus === "ACTIVE"
                   ? (lang === "en"
                       ? "They go live on your storefront immediately and their discount codes start working."
@@ -11242,6 +11266,27 @@ export default function Index() {
                       ? "They will be hidden from your storefront and their discount codes will stop working."
                       : "Promosi akan disembunyikan dari toko Anda dan kode diskon berhenti berlaku.")}
               </p>
+              {bulkStatusConfirm.skippedCount > 0 && (
+                <div
+                  style={{
+                    marginBottom: "18px",
+                    padding: "8px 12px",
+                    borderRadius: "8px",
+                    fontSize: "12px",
+                    background: isDarkMode ? "rgba(245, 158, 11, 0.14)" : "#FFFBEB",
+                    border: `1px solid ${isDarkMode ? "rgba(245, 158, 11, 0.35)" : "#FDE68A"}`,
+                    color: isDarkMode ? "#FCD34D" : "#92400E",
+                  }}
+                >
+                  {bulkStatusConfirm.targetStatus === "ACTIVE"
+                    ? (lang === "en"
+                        ? `ℹ️ ${bulkStatusConfirm.skippedCount} already-active promotion(s) will be skipped.`
+                        : `ℹ️ ${bulkStatusConfirm.skippedCount} promosi yang sudah Aktif akan dilewati.`)
+                    : (lang === "en"
+                        ? `ℹ️ ${bulkStatusConfirm.skippedCount} already-disabled promotion(s) will be skipped.`
+                        : `ℹ️ ${bulkStatusConfirm.skippedCount} promosi yang sudah Nonaktif akan dilewati.`)}
+                </div>
+              )}
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
                 <button
                   type="button"
