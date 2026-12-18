@@ -6435,6 +6435,7 @@ export default function Index() {
                                       alignItems: "center",
                                       justifyContent: "center",
                                       border: "none",
+                                      borderRight: `1px solid ${isDarkMode ? "#334155" : "#e2e8f0"}`,
                                       background: isRowToggling ? (isDarkMode ? "#334155" : "#f1f5f9") : "transparent",
                                       color: isActive ? (isDarkMode ? "#cbd5e1" : "#374151") : (isDarkMode ? "#f87171" : "#dc2626"),
                                       cursor: isRowToggling ? "wait" : "pointer",
@@ -6474,6 +6475,50 @@ export default function Index() {
                                   </button>
                                 );
                               })()}
+                              {/* 4. Delete Offer (Trash Icon) */}
+                              <button
+                                type="button"
+                                onClick={() => handleDeleteDiscount(item)}
+                                disabled={isLoading || Boolean(processingState)}
+                                title={t.btnDeleteOffer || (lang === "en" ? "Delete offer" : "Hapus penawaran")}
+                                style={{
+                                  width: "36px",
+                                  height: "32px",
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  justifyContent: "center",
+                                  border: "none",
+                                  background: "transparent",
+                                  color: isDarkMode ? "#94a3b8" : "#64748b",
+                                  cursor: "pointer",
+                                  padding: 0,
+                                  transition: "background 0.15s ease, color 0.15s ease",
+                                }}
+                                onMouseEnter={(e) => {
+                                  e.currentTarget.style.background = isDarkMode ? "rgba(239, 68, 68, 0.16)" : "#fef2f2";
+                                  e.currentTarget.style.color = isDarkMode ? "#f87171" : "#dc2626";
+                                }}
+                                onMouseLeave={(e) => {
+                                  e.currentTarget.style.background = "transparent";
+                                  e.currentTarget.style.color = isDarkMode ? "#94a3b8" : "#64748b";
+                                }}
+                              >
+                                <svg
+                                  width="15"
+                                  height="15"
+                                  viewBox="0 0 24 24"
+                                  fill="none"
+                                  stroke="currentColor"
+                                  strokeWidth="2"
+                                  strokeLinecap="round"
+                                  strokeLinejoin="round"
+                                >
+                                  <polyline points="3 6 5 6 21 6" />
+                                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2" />
+                                  <line x1="10" y1="11" x2="10" y2="17" />
+                                  <line x1="14" y1="11" x2="14" y2="17" />
+                                </svg>
+                              </button>
                             </div>
                           </td>
                         </tr>
