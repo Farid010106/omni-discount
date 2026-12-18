@@ -10699,4 +10699,80 @@ export default function Index() {
               setPreviewWidgetTitle={setPreviewWidgetTitle}
               storeCollections={storeCollections}
               storeProducts={storeProducts}
-... [truncated for diff preview]
+              theme={theme}
+              title={title}
+              toggleStudioFullscreen={toggleStudioFullscreen}
+            />
+          </div>
+        )}
+
+        <PromoSecondaryViews
+          activeDiscounts={activeDiscounts}
+          activeTab={activeTab}
+          analytics={analytics}
+          bulkCharset={bulkCharset}
+          bulkCodeCount={bulkCodeCount}
+          bulkCodeLength={bulkCodeLength}
+          bulkCodeType={bulkCodeType}
+          bulkDiscountId={bulkDiscountId}
+          bulkEmail={bulkEmail}
+          bulkPrefix={bulkPrefix}
+          bulkSuffix={bulkSuffix}
+          cleanPromoTitle={cleanPromoTitle}
+          code={code}
+          deleteConfirmDiscount={deleteConfirmDiscount}
+          discounts={discounts}
+          fetcher={fetcher}
+          generatedCodesResult={generatedCodesResult}
+          getProductDetails={getProductDetails}
+          getPromoType={getPromoType}
+          handleConfirmDelete={handleConfirmDelete}
+          handleDiscardChanges={handleDiscardChanges}
+          interceptionLogs={interceptionLogs}
+          isBulkModalOpen={isBulkModalOpen}
+          isDarkMode={isDarkMode}
+          isDiscardModalOpen={isDiscardModalOpen}
+          isLoading={isLoading}
+          lang={lang}
+          loaderData={loaderData}
+          revalidator={revalidator}
+          selectedProductIds={selectedProductIds}
+          setActiveTab={setActiveTab}
+          setBulkCharset={setBulkCharset}
+          setBulkCodeCount={setBulkCodeCount}
+          setBulkCodeLength={setBulkCodeLength}
+          setBulkCodeType={setBulkCodeType}
+          setBulkDiscountId={setBulkDiscountId}
+          setBulkEmail={setBulkEmail}
+          setBulkPrefix={setBulkPrefix}
+          setBulkSuffix={setBulkSuffix}
+          setDeleteConfirmDiscount={setDeleteConfirmDiscount}
+          setIsBulkModalOpen={setIsBulkModalOpen}
+          setIsDiscardModalOpen={setIsDiscardModalOpen}
+          setIsOfferDisplayModalOpen={setIsOfferDisplayModalOpen}
+          setSuccessModalData={setSuccessModalData}
+          setViewingProductsDiscount={setViewingProductsDiscount}
+          shopInfo={shopInfo}
+          successModalData={successModalData}
+          t={t}
+          theme={theme}
+          title={title}
+          viewingProductsDiscount={viewingProductsDiscount}
+        />
+        {/* INVISIBLE CLICK SHIELD WHILE TOP SHOPIFY TOAST SHOWS PROCESSING STATUS */}
+        {processingState && (
+          <div
+            aria-hidden="true"
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "transparent",
+              zIndex: 99998,
+              cursor: "wait",
+            }}
+          />
+        )}
+      </div>
+    </div>
+  );
+}
