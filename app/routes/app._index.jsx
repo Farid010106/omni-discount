@@ -3974,20 +3974,35 @@ export default function Index() {
           : "Diskon berhasil dihapus dari Shopify"
       );
     } else if (fetcher.data?.actionType === "BULK_DELETE_DISCOUNTS" && fetcher.data?.success) {
+      const removedIds = Array.isArray(fetcher.data.deletedIds) ? fetcher.data.deletedIds : [];
+      if (removedIds.length > 0) {
+        setDeletedDiscountIds((prev) => Array.from(new Set([...prev, ...removedIds])));
+      }
+      setBulkDeleteConfirmIds(null);
+      setSelectedBulkIds([]);
       shopify.toast.show(
         lang === "en"
           ? `Deleted ${fetcher.data.count || 0} discount(s) from Shopify`
           : `${fetcher.data.count || 0} diskon berhasil dihapus dari Shopify`
       );
-      setSelectedBulkIds([]);
     } else if (fetcher.data?.actionType === "BULK_SET_STATUS" && fetcher.data?.success) {
+      const updatedIds = Array.isArray(fetcher.data.updatedIds) ? fetcher.data.updatedIds : [];
+      const nextDisplayStatus = fetcher.data.targetStatus === "ACTIVE" ? "ACTIVE" : "EXPIRED";
+      if (updatedIds.length > 0) {
+        setStatusOverrides((prev) => {
+          const next = { ...prev };
+          for (const id of updatedIds) next[id] = nextDisplayStatus;
+          return next;
+        });
+      }
+      setBulkStatusConfirm(null);
+      setSelectedBulkIds([]);
       const activeLabel = fetcher.data.targetStatus === "ACTIVE" ? (lang === "en" ? "Active" : "Aktif") : (lang === "en" ? "Disabled" : "Nonaktif");
       shopify.toast.show(
         lang === "en"
           ? `Updated ${fetcher.data.count || 0} discount(s) to ${activeLabel}`
           : `${fetcher.data.count || 0} diskon diubah menjadi ${activeLabel}`
       );
-      setSelectedBulkIds([]);
     } else if (fetcher.data?.actionType === "SAVE_DISPLAY_SETTINGS") {
       shopify.toast.show(
         lang === "en"
@@ -3995,6 +4010,8 @@ export default function Index() {
           : "🎉 Pengaturan tampilan berhasil disimpan & aktif di tema toko!"
       );
     } else if (fetcher.data?.error) {
+      setBulkStatusConfirm(null);
+      setBulkDeleteConfirmIds(null);
       if (!processingState) {
         shopify.toast.show(`⚠️ ${fetcher.data.error}`, { isError: true });
       }
@@ -5126,27 +5143,12 @@ export default function Index() {
   };
 
   const handleConfirmBulkSetStatus = () => {
-    if (!bulkStatusConfirm || !bulkStatusConfirm.ids?.length) return;
+    if (!bulkStatusConfirm || !bulkStatusConfirm.ids?.length || isLoading) return;
     const { targetStatus, ids: idsSnapshot } = bulkStatusConfirm;
-    setBulkStatusConfirm(null);
     const itemsPayload = idsSnapshot.map((id) => {
       const found = (effectiveDiscounts || []).find((d) => d.id === id);
       return { id, isAutomatic: Boolean(found?.isAutomatic || id.includes("DiscountAutomaticNode")) };
     });
-    const nextDisplayStatus = targetStatus === "ACTIVE" ? "ACTIVE" : "EXPIRED";
-    setStatusOverrides((prev) => {
-      const next = { ...prev };
-      for (const id of idsSnapshot) next[id] = nextDisplayStatus;
-      return next;
-    });
-    try {
-      shopify?.toast?.show(
-        targetStatus === "ACTIVE"
-          ? (lang === "en" ? `⏳ Activating ${idsSnapshot.length} promotion(s)...` : `⏳ Mengaktifkan ${idsSnapshot.length} promosi...`)
-          : (lang === "en" ? `⏳ Disabling ${idsSnapshot.length} promotion(s)...` : `⏳ Menonaktifkan ${idsSnapshot.length} promosi...`),
-        { duration: 3000 },
-      );
-    } catch (e) { }
     fetcher.submit(
       {
         actionType: "BULK_SET_STATUS",
@@ -5159,13 +5161,13 @@ export default function Index() {
   };
 
   const handleConfirmBulkDelete = () => {
-    if (!bulkDeleteConfirmIds || bulkDeleteConfirmIds.length === 0) return;
+    if (!bulkDeleteConfirmIds || bulkDeleteConfirmIds.length === 0 || isLoading) return;
     const idsToDelete = [...bulkDeleteConfirmIds];
-    setBulkDeleteConfirmIds(null);
-    setSelectedBulkIds([]);
-    setDeletedDiscountIds((prev) => Array.from(new Set([...prev, ...idsToDelete])));
     const realIds = idsToDelete.filter((id) => typeof id === "string" && id.startsWith("gid://shopify/"));
     if (realIds.length === 0) {
+      setBulkDeleteConfirmIds(null);
+      setSelectedBulkIds([]);
+      setDeletedDiscountIds((prev) => Array.from(new Set([...prev, ...idsToDelete])));
       shopify?.toast?.show(lang === "en" ? "Discounts removed" : "Diskon berhasil dihapus");
       return;
     }
@@ -5173,12 +5175,6 @@ export default function Index() {
       const found = (effectiveDiscounts || []).find((d) => d.id === id);
       return { id, isAutomatic: Boolean(found?.isAutomatic || id.includes("DiscountAutomaticNode")) };
     });
-    try {
-      shopify?.toast?.show(
-        lang === "en" ? `⏳ Deleting ${realIds.length} promotion(s)...` : `⏳ Menghapus ${realIds.length} promosi...`,
-        { duration: 3000 },
-      );
-    } catch (e) { }
     fetcher.submit(
       {
         actionType: "BULK_DELETE_DISCOUNTS",
@@ -11188,7 +11184,7 @@ export default function Index() {
               justifyContent: "center",
               padding: "16px",
             }}
-            onClick={() => setBulkStatusConfirm(null)}
+            onClick={() => { if (!isLoading) setBulkStatusConfirm(null); }}
           >
             <div
               style={{
@@ -11206,6 +11202,7 @@ export default function Index() {
               <button
                 type="button"
                 aria-label="Close modal"
+                disabled={isLoading}
                 onClick={() => setBulkStatusConfirm(null)}
                 style={{
                   position: "absolute",
@@ -11248,6 +11245,7 @@ export default function Index() {
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
                 <button
                   type="button"
+                  disabled={isLoading}
                   onClick={() => setBulkStatusConfirm(null)}
                   style={{
                     background: theme.cardBg,
@@ -11257,13 +11255,15 @@ export default function Index() {
                     borderRadius: "999px",
                     fontSize: "12px",
                     fontWeight: 600,
-                    cursor: "pointer",
+                    cursor: isLoading ? "not-allowed" : "pointer",
+                    opacity: isLoading ? 0.6 : 1,
                   }}
                 >
                   {t.btnCancel}
                 </button>
                 <button
                   type="button"
+                  disabled={isLoading}
                   onClick={handleConfirmBulkSetStatus}
                   style={{
                     background: "#1A1D20",
@@ -11273,17 +11273,23 @@ export default function Index() {
                     borderRadius: "999px",
                     fontSize: "12px",
                     fontWeight: 600,
-                    cursor: "pointer",
+                    cursor: isLoading ? "wait" : "pointer",
+                    opacity: isLoading ? 0.85 : 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
                     boxShadow: "0 2px 6px rgba(0,0,0,0.18)",
                   }}
                 >
-                  {bulkStatusConfirm.targetStatus === "ACTIVE"
-                    ? (lang === "en"
-                        ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} active`
-                        : `Aktifkan ${bulkStatusConfirm.ids.length} promosi`)
-                    : (lang === "en"
-                        ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} disabled`
-                        : `Nonaktifkan ${bulkStatusConfirm.ids.length} promosi`)}
+                  {isLoading
+                    ? (lang === "en" ? "⏳ Processing..." : "⏳ Memproses...")
+                    : bulkStatusConfirm.targetStatus === "ACTIVE"
+                      ? (lang === "en"
+                          ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} active`
+                          : `Aktifkan ${bulkStatusConfirm.ids.length} promosi`)
+                      : (lang === "en"
+                          ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} disabled`
+                          : `Nonaktifkan ${bulkStatusConfirm.ids.length} promosi`)}
                 </button>
               </div>
             </div>
@@ -11303,7 +11309,7 @@ export default function Index() {
               justifyContent: "center",
               padding: "16px",
             }}
-            onClick={() => setBulkDeleteConfirmIds(null)}
+            onClick={() => { if (!isLoading) setBulkDeleteConfirmIds(null); }}
           >
             <div
               style={{
@@ -11328,6 +11334,7 @@ export default function Index() {
               <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
                 <button
                   type="button"
+                  disabled={isLoading}
                   onClick={() => setBulkDeleteConfirmIds(null)}
                   style={{
                     background: theme.cardBg,
@@ -11337,13 +11344,15 @@ export default function Index() {
                     borderRadius: "8px",
                     fontSize: "13px",
                     fontWeight: 600,
-                    cursor: "pointer",
+                    cursor: isLoading ? "not-allowed" : "pointer",
+                    opacity: isLoading ? 0.6 : 1,
                   }}
                 >
                   {t.btnCancel}
                 </button>
                 <button
                   type="button"
+                  disabled={isLoading}
                   onClick={handleConfirmBulkDelete}
                   style={{
                     background: "#DC2626",
@@ -11353,10 +11362,11 @@ export default function Index() {
                     borderRadius: "8px",
                     fontSize: "13px",
                     fontWeight: 700,
-                    cursor: "pointer",
+                    cursor: isLoading ? "wait" : "pointer",
+                    opacity: isLoading ? 0.85 : 1,
                   }}
                 >
-                  {lang === "en" ? "Delete" : "Hapus"}
+                  {isLoading ? (lang === "en" ? "⏳ Deleting..." : "⏳ Menghapus...") : (lang === "en" ? "Delete" : "Hapus")}
                 </button>
               </div>
             </div>
