@@ -1012,7 +1012,6 @@ export const action = async ({ request }) => {
   try {
     const { admin, session } = await authenticate.admin(request);
     const actionShopKey = session?.shop || "_default";
-    ordersAnalyticsCache.delete(actionShopKey);
     const formData = await request.formData();
     const actionType = formData.get("actionType")?.toString() || "CREATE_DISCOUNT";
 
@@ -1054,8 +1053,8 @@ export const action = async ({ request }) => {
       try {
         const res = await admin.graphql(deleteMutation, { variables: { id } });
         const json = await res.json();
-        // Sync storefront so metafields & store state are guaranteed updated (coalesced per shop)
-        await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+        // Coalesced storefront sync in background so delete response returns immediately
+        enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
         return { success: true, actionType, result: json };
       } catch (delErr) {
         return { error: delErr.message };
@@ -1115,7 +1114,8 @@ export const action = async ({ request }) => {
           if (!firstError) firstError = err.message;
         }
       });
-      await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+      // Run catalog metafield reconciliation asynchronously so bulk delete completes in <1s
+      enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
       if (deletedCount === 0 && firstError) {
         return { error: firstError };
       }
@@ -1200,7 +1200,8 @@ export const action = async ({ request }) => {
           if (!firstError) firstError = err.message;
         }
       });
-      await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+      // Run catalog metafield reconciliation asynchronously so Set status completes in <1s
+      enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
       if (updatedCount === 0 && firstError) {
         return { error: firstError };
       }
@@ -1275,7 +1276,7 @@ export const action = async ({ request }) => {
         }
         // Sync storefront synchronously (diffed so only changed metafields are written)
         const nextShopifyStatus = isCurrentlyActive ? "EXPIRED" : "ACTIVE";
-        await enqueueStorefrontSync(actionShopKey, admin, null, null, { id, status: nextShopifyStatus }).catch((err) => console.error("enqueueStorefrontSync error:", err));
+        enqueueStorefrontSync(actionShopKey, admin, null, null, { id, status: nextShopifyStatus }).catch((err) => console.error("enqueueStorefrontSync error:", err));
         return { success: true, actionType, id, newStatus: nextShopifyStatus, result: json };
       } catch (togErr) {
         return { error: togErr.message };
