@@ -1064,22 +1064,23 @@ export const action = async ({ request }) => {
 
     // 1b. BULK DELETE DISCOUNTS (RATE-LIMIT SAFE CONCURRENCY)
     if (actionType === "BULK_DELETE_DISCOUNTS") {
-      let ids = [];
+      let rawItems = [];
       try {
-        ids = JSON.parse(formData.get("ids")?.toString() || "[]");
+        rawItems = JSON.parse(formData.get("items")?.toString() || formData.get("ids")?.toString() || "[]");
       } catch {
-        ids = [];
+        rawItems = [];
       }
-      const realIds = (Array.isArray(ids) ? ids : []).filter(
-        (id) => typeof id === "string" && id.startsWith("gid://shopify/"),
-      );
-      if (realIds.length === 0) {
+      const normalizedItems = (Array.isArray(rawItems) ? rawItems : [])
+        .map((entry) => (typeof entry === "string" ? { id: entry, isAutomatic: entry.includes("DiscountAutomaticNode") } : entry))
+        .filter((entry) => typeof entry?.id === "string" && entry.id.startsWith("gid://shopify/"));
+      if (normalizedItems.length === 0) {
         return { success: true, actionType, count: 0 };
       }
+      const realIds = normalizedItems.map((e) => e.id);
       let deletedCount = 0;
       let firstError = "";
-      await runWithConcurrency(realIds, 4, async (id) => {
-        const isAuto = id.includes("DiscountAutomaticNode");
+      await runWithConcurrency(normalizedItems, 4, async ({ id, isAutomatic }) => {
+        const isAuto = Boolean(isAutomatic || id.includes("DiscountAutomaticNode"));
         const mutation = isAuto
           ? `#graphql
               mutation BulkDeleteAutoDiscount($id: ID!) {
@@ -1122,24 +1123,25 @@ export const action = async ({ request }) => {
 
     // 1c. BULK SET STATUS (ACTIVE / DISABLED)
     if (actionType === "BULK_SET_STATUS") {
-      let ids = [];
+      let rawItems = [];
       try {
-        ids = JSON.parse(formData.get("ids")?.toString() || "[]");
+        rawItems = JSON.parse(formData.get("items")?.toString() || formData.get("ids")?.toString() || "[]");
       } catch {
-        ids = [];
+        rawItems = [];
       }
       const targetStatus = formData.get("targetStatus")?.toString()?.toUpperCase() === "ACTIVE" ? "ACTIVE" : "DISABLED";
       const activate = targetStatus === "ACTIVE";
-      const realIds = (Array.isArray(ids) ? ids : []).filter(
-        (id) => typeof id === "string" && id.startsWith("gid://shopify/"),
-      );
-      if (realIds.length === 0) {
+      const normalizedItems = (Array.isArray(rawItems) ? rawItems : [])
+        .map((entry) => (typeof entry === "string" ? { id: entry, isAutomatic: entry.includes("DiscountAutomaticNode") } : entry))
+        .filter((entry) => typeof entry?.id === "string" && entry.id.startsWith("gid://shopify/"));
+      if (normalizedItems.length === 0) {
         return { success: true, actionType, targetStatus, count: 0 };
       }
+      const realIds = normalizedItems.map((e) => e.id);
       let updatedCount = 0;
       let firstError = "";
-      await runWithConcurrency(realIds, 4, async (id) => {
-        const isAuto = id.includes("DiscountAutomaticNode");
+      await runWithConcurrency(normalizedItems, 4, async ({ id, isAutomatic }) => {
+        const isAuto = Boolean(isAutomatic || id.includes("DiscountAutomaticNode"));
         let mutation;
         if (isAuto) {
           mutation = activate
@@ -3005,7 +3007,10 @@ export default function Index() {
   const [deleteConfirmDiscount, setDeleteConfirmDiscount] = useState(null);
   const [selectedBulkIds, setSelectedBulkIds] = useState([]);
   const [isBulkStatusMenuOpen, setIsBulkStatusMenuOpen] = useState(false);
+  const [bulkStatusMenuPos, setBulkStatusMenuPos] = useState(null);
+  const [bulkStatusConfirm, setBulkStatusConfirm] = useState(null);
   const [bulkDeleteConfirmIds, setBulkDeleteConfirmIds] = useState(null);
+  const bulkStatusBtnRef = useRef(null);
 
   // Helper to extract full product information (image, price, handle)
   const getProductDetails = (rawProd) => {
@@ -5114,20 +5119,39 @@ export default function Index() {
     );
   };
 
-  const handleBulkSetStatus = (targetStatus) => {
+  const handleOpenBulkStatusConfirm = (targetStatus) => {
     setIsBulkStatusMenuOpen(false);
     if (selectedBulkIds.length === 0) return;
-    const idsSnapshot = [...selectedBulkIds];
+    setBulkStatusConfirm({ targetStatus, ids: [...selectedBulkIds] });
+  };
+
+  const handleConfirmBulkSetStatus = () => {
+    if (!bulkStatusConfirm || !bulkStatusConfirm.ids?.length) return;
+    const { targetStatus, ids: idsSnapshot } = bulkStatusConfirm;
+    setBulkStatusConfirm(null);
+    const itemsPayload = idsSnapshot.map((id) => {
+      const found = (effectiveDiscounts || []).find((d) => d.id === id);
+      return { id, isAutomatic: Boolean(found?.isAutomatic || id.includes("DiscountAutomaticNode")) };
+    });
     const nextDisplayStatus = targetStatus === "ACTIVE" ? "ACTIVE" : "EXPIRED";
     setStatusOverrides((prev) => {
       const next = { ...prev };
       for (const id of idsSnapshot) next[id] = nextDisplayStatus;
       return next;
     });
+    try {
+      shopify?.toast?.show(
+        targetStatus === "ACTIVE"
+          ? (lang === "en" ? `⏳ Activating ${idsSnapshot.length} promotion(s)...` : `⏳ Mengaktifkan ${idsSnapshot.length} promosi...`)
+          : (lang === "en" ? `⏳ Disabling ${idsSnapshot.length} promotion(s)...` : `⏳ Menonaktifkan ${idsSnapshot.length} promosi...`),
+        { duration: 3000 },
+      );
+    } catch (e) { }
     fetcher.submit(
       {
         actionType: "BULK_SET_STATUS",
         ids: JSON.stringify(idsSnapshot),
+        items: JSON.stringify(itemsPayload),
         targetStatus,
       },
       { method: "POST" },
@@ -5145,10 +5169,21 @@ export default function Index() {
       shopify?.toast?.show(lang === "en" ? "Discounts removed" : "Diskon berhasil dihapus");
       return;
     }
+    const itemsPayload = realIds.map((id) => {
+      const found = (effectiveDiscounts || []).find((d) => d.id === id);
+      return { id, isAutomatic: Boolean(found?.isAutomatic || id.includes("DiscountAutomaticNode")) };
+    });
+    try {
+      shopify?.toast?.show(
+        lang === "en" ? `⏳ Deleting ${realIds.length} promotion(s)...` : `⏳ Menghapus ${realIds.length} promosi...`,
+        { duration: 3000 },
+      );
+    } catch (e) { }
     fetcher.submit(
       {
         actionType: "BULK_DELETE_DISCOUNTS",
         ids: JSON.stringify(realIds),
+        items: JSON.stringify(itemsPayload),
       },
       { method: "POST" },
     );
@@ -6205,9 +6240,20 @@ export default function Index() {
                             </span>
                             <div style={{ position: "relative" }}>
                               <button
+                                ref={bulkStatusBtnRef}
                                 type="button"
                                 disabled={isLoading}
-                                onClick={() => setIsBulkStatusMenuOpen((v) => !v)}
+                                onClick={() => {
+                                  if (isBulkStatusMenuOpen) {
+                                    setIsBulkStatusMenuOpen(false);
+                                    return;
+                                  }
+                                  const rect = bulkStatusBtnRef.current?.getBoundingClientRect();
+                                  if (rect) {
+                                    setBulkStatusMenuPos({ top: rect.bottom + 6, left: rect.left });
+                                  }
+                                  setIsBulkStatusMenuOpen(true);
+                                }}
                                 style={{
                                   display: "inline-flex",
                                   alignItems: "center",
@@ -6226,65 +6272,6 @@ export default function Index() {
                                 <span>{lang === "en" ? "Set status" : "Ubah status"}</span>
                                 <span style={{ fontSize: "10px", opacity: 0.75 }}>▾</span>
                               </button>
-                              {isBulkStatusMenuOpen && (
-                                <div
-                                  style={{
-                                    position: "absolute",
-                                    top: "calc(100% + 6px)",
-                                    left: 0,
-                                    zIndex: 50,
-                                    minWidth: "215px",
-                                    background: theme.cardBg,
-                                    border: `1px solid ${theme.border}`,
-                                    borderRadius: "10px",
-                                    boxShadow: "0 10px 25px rgba(0,0,0,0.14)",
-                                    padding: "6px",
-                                  }}
-                                >
-                                  <button
-                                    type="button"
-                                    onClick={() => handleBulkSetStatus("ACTIVE")}
-                                    style={{
-                                      width: "100%",
-                                      textAlign: "left",
-                                      padding: "8px 10px",
-                                      borderRadius: "7px",
-                                      border: "none",
-                                      background: "transparent",
-                                      cursor: "pointer",
-                                      display: "block",
-                                    }}
-                                    onMouseEnter={(e) => (e.currentTarget.style.background = theme.tableRowHover)}
-                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                  >
-                                    <div style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>{lang === "en" ? "Active" : "Aktif"}</div>
-                                    <div style={{ fontSize: "11px", color: theme.textSecondary, marginTop: "2px" }}>
-                                      {lang === "en" ? "Live on your storefront" : "Aktif di toko Anda"}
-                                    </div>
-                                  </button>
-                                  <button
-                                    type="button"
-                                    onClick={() => handleBulkSetStatus("DISABLED")}
-                                    style={{
-                                      width: "100%",
-                                      textAlign: "left",
-                                      padding: "8px 10px",
-                                      borderRadius: "7px",
-                                      border: "none",
-                                      background: "transparent",
-                                      cursor: "pointer",
-                                      display: "block",
-                                    }}
-                                    onMouseEnter={(e) => (e.currentTarget.style.background = theme.tableRowHover)}
-                                    onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
-                                  >
-                                    <div style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>{lang === "en" ? "Disabled" : "Nonaktif"}</div>
-                                    <div style={{ fontSize: "11px", color: theme.textSecondary, marginTop: "2px" }}>
-                                      {lang === "en" ? "Hidden from your storefront" : "Disembunyikan dari toko"}
-                                    </div>
-                                  </button>
-                                </div>
-                              )}
                             </div>
                             <button
                               type="button"
@@ -11121,6 +11108,188 @@ export default function Index() {
           title={title}
           viewingProductsDiscount={viewingProductsDiscount}
         />
+        {/* FLOATING SET STATUS DROPDOWN (OUTSIDE TABLE OVERFLOW SO NEVER CLIPPED) */}
+        {isBulkStatusMenuOpen && bulkStatusMenuPos && selectedBulkIds.length > 0 && (
+          <>
+            <div
+              onClick={() => setIsBulkStatusMenuOpen(false)}
+              style={{ position: "fixed", inset: 0, zIndex: 998, background: "transparent" }}
+            />
+            <div
+              style={{
+                position: "fixed",
+                top: `${bulkStatusMenuPos.top}px`,
+                left: `${bulkStatusMenuPos.left}px`,
+                zIndex: 999,
+                minWidth: "225px",
+                background: theme.cardBg,
+                border: `1px solid ${theme.border}`,
+                borderRadius: "12px",
+                boxShadow: "0 12px 28px rgba(0,0,0,0.16)",
+                padding: "6px",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => handleOpenBulkStatusConfirm("ACTIVE")}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "9px 11px",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: "transparent",
+                  cursor: "pointer",
+                  display: "block",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = theme.tableRowHover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                <div style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>{lang === "en" ? "Active" : "Aktif"}</div>
+                <div style={{ fontSize: "11px", color: theme.textSecondary, marginTop: "2px" }}>
+                  {lang === "en" ? "Live on your storefront" : "Aktif di toko Anda"}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenBulkStatusConfirm("DISABLED")}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "9px 11px",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: "transparent",
+                  cursor: "pointer",
+                  display: "block",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = theme.tableRowHover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                <div style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>{lang === "en" ? "Disabled" : "Nonaktif"}</div>
+                <div style={{ fontSize: "11px", color: theme.textSecondary, marginTop: "2px" }}>
+                  {lang === "en" ? "Hidden from your storefront" : "Disembunyikan dari toko"}
+                </div>
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* BULK SET STATUS CONFIRMATION MODAL (MATCHING POLARIS DESIGN) */}
+        {bulkStatusConfirm && bulkStatusConfirm.ids?.length > 0 && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 1000,
+              background: "rgba(15, 23, 42, 0.45)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "16px",
+            }}
+            onClick={() => setBulkStatusConfirm(null)}
+          >
+            <div
+              style={{
+                background: theme.cardBg,
+                border: `1px solid ${theme.border}`,
+                borderRadius: "16px",
+                maxWidth: "480px",
+                width: "100%",
+                padding: "20px 24px 22px",
+                boxShadow: "0 20px 44px rgba(0,0,0,0.20)",
+                position: "relative",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                aria-label="Close modal"
+                onClick={() => setBulkStatusConfirm(null)}
+                style={{
+                  position: "absolute",
+                  top: "14px",
+                  right: "16px",
+                  width: "28px",
+                  height: "28px",
+                  borderRadius: "50%",
+                  border: "none",
+                  background: "transparent",
+                  color: theme.textSecondary,
+                  fontSize: "18px",
+                  lineHeight: 1,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                ×
+              </button>
+              <h3 style={{ margin: "0 28px 10px 0", fontSize: "15px", fontWeight: 700, color: theme.textPrimary }}>
+                {bulkStatusConfirm.targetStatus === "ACTIVE"
+                  ? (lang === "en"
+                      ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} active?`
+                      : `Aktifkan ${bulkStatusConfirm.ids.length} promosi?`)
+                  : (lang === "en"
+                      ? `Disable ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""}?`
+                      : `Nonaktifkan ${bulkStatusConfirm.ids.length} promosi?`)}
+              </h3>
+              <p style={{ margin: "0 0 22px 0", fontSize: "13px", color: theme.textSecondary, lineHeight: 1.5 }}>
+                {bulkStatusConfirm.targetStatus === "ACTIVE"
+                  ? (lang === "en"
+                      ? "They go live on your storefront immediately and their discount codes start working."
+                      : "Promosi akan langsung aktif di toko Anda dan kode diskon mulai berlaku.")
+                  : (lang === "en"
+                      ? "They will be hidden from your storefront and their discount codes will stop working."
+                      : "Promosi akan disembunyikan dari toko Anda dan kode diskon berhenti berlaku.")}
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                <button
+                  type="button"
+                  onClick={() => setBulkStatusConfirm(null)}
+                  style={{
+                    background: theme.cardBg,
+                    border: `1px solid ${theme.border}`,
+                    color: theme.textPrimary,
+                    padding: "7px 14px",
+                    borderRadius: "999px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {t.btnCancel}
+                </button>
+                <button
+                  type="button"
+                  onClick={handleConfirmBulkSetStatus}
+                  style={{
+                    background: "#1A1D20",
+                    border: "1px solid #1A1D20",
+                    color: "#FFFFFF",
+                    padding: "7px 16px",
+                    borderRadius: "999px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                    boxShadow: "0 2px 6px rgba(0,0,0,0.18)",
+                  }}
+                >
+                  {bulkStatusConfirm.targetStatus === "ACTIVE"
+                    ? (lang === "en"
+                        ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} active`
+                        : `Aktifkan ${bulkStatusConfirm.ids.length} promosi`)
+                    : (lang === "en"
+                        ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} disabled`
+                        : `Nonaktifkan ${bulkStatusConfirm.ids.length} promosi`)}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
         {/* BULK DELETE CONFIRMATION MODAL */}
         {bulkDeleteConfirmIds && bulkDeleteConfirmIds.length > 0 && (
           <div
