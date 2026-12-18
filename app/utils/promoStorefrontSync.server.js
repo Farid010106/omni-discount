@@ -263,7 +263,7 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
           id
           currencyCode
         }
-        automaticDiscountNodes(first: 50, reverse: true) {
+        automaticDiscountNodes: discountNodes(first: 50, reverse: true, query: "method:automatic") {
           nodes {
             id
             metafield(namespace: "custom", key: "discount_mode") {
@@ -284,7 +284,7 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
             channelConfigMeta: metafield(namespace: "custom", key: "channel_config") {
               value
             }
-            automaticDiscount {
+            discount {
               __typename
               ... on DiscountAutomaticApp {
                 title
@@ -474,7 +474,10 @@ export async function syncAllDiscountsToStorefront(admin, optimisticDiscount = n
     const json = await executeShopifyGraphql(admin, query);
     const shopId = json.data?.shop?.id || null;
     const shopCurrency = json.data?.shop?.currencyCode || "IDR";
-    const discounts = json.data?.automaticDiscountNodes?.nodes || [];
+    const discounts = (json.data?.automaticDiscountNodes?.nodes || []).map((n) => ({
+      ...n,
+      automaticDiscount: n.discount || n.automaticDiscount,
+    }));
     const codeDiscounts = json.data?.codeDiscountNodes?.nodes || [];
 
     if (optimisticDiscount && optimisticDiscount.id) {

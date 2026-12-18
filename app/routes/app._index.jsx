@@ -191,7 +191,7 @@ export const loader = async ({ request }) => {
           }
         }
       }
-      automaticDiscountNodes(first: 50, reverse: true) {
+      automaticDiscountNodes: discountNodes(first: 50, reverse: true, query: "method:automatic") {
         nodes {
           id
           metafield(namespace: "custom", key: "discount_mode") {
@@ -215,7 +215,7 @@ export const loader = async ({ request }) => {
           channelConfigMeta: metafield(namespace: "custom", key: "channel_config") {
             value
           }
-          automaticDiscount {
+          discount {
             __typename
             ... on DiscountAutomaticApp {
               title
@@ -514,7 +514,7 @@ export const loader = async ({ request }) => {
           }
         }
       }
-      automaticDiscountNodes(first: 50, reverse: true) {
+      automaticDiscountNodes: discountNodes(first: 50, reverse: true, query: "method:automatic") {
         nodes {
           id
           metafield(namespace: "custom", key: "discount_mode") {
@@ -538,7 +538,7 @@ export const loader = async ({ request }) => {
           channelConfigMeta: metafield(namespace: "custom", key: "channel_config") {
             value
           }
-          automaticDiscount {
+          discount {
             __typename
             ... on DiscountAutomaticApp {
               title
@@ -676,8 +676,8 @@ export const loader = async ({ request }) => {
   const checkoutProfilesPromise = cachedProfiles
     ? Promise.resolve(cachedProfiles)
     : executeShopifyGraphql(
-        admin,
-        `#graphql
+      admin,
+      `#graphql
           query GetCheckoutProfilesForFreeGift {
             checkoutProfiles(first: 15) {
               nodes {
@@ -691,22 +691,22 @@ export const loader = async ({ request }) => {
             }
           }
         `,
-      )
-        .then((resJson) => {
-          checkoutProfilesCache.set(shopKey, resJson);
-          return resJson;
-        })
-        .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
+    )
+      .then((resJson) => {
+        checkoutProfilesCache.set(shopKey, resJson);
+        return resJson;
+      })
+      .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
 
   const cachedOrdersStats = ordersAnalyticsCache.get(shopKey);
   const ordersPromise = cachedOrdersStats
     ? Promise.resolve(cachedOrdersStats)
     : resolveOrderDiscountCounts(admin, db, shopKey).then((stats) => {
-        if (stats && !stats.ordersScopeMissing) {
-          ordersAnalyticsCache.set(shopKey, stats);
-        }
-        return stats;
-      });
+      if (stats && !stats.ordersScopeMissing) {
+        ordersAnalyticsCache.set(shopKey, stats);
+      }
+      return stats;
+    });
   const validationPromise = ensureChannelValidatorActive(admin, shopKey).catch(() => ({ active: false }));
   const mainQueryPromise = executeShopifyGraphql(admin, activeQuery).catch((err) => {
     console.warn("Main discounts GraphQL query failed:", err?.message);
@@ -748,6 +748,9 @@ export const loader = async ({ request }) => {
 
   try {
     const safeData = data || {};
+    if (Array.isArray(safeData.errors) && safeData.errors.length > 0) {
+      console.warn("[loader] Main GraphQL warnings:", JSON.stringify(safeData.errors));
+    }
     if (safeData.data) {
       const rawDisplayCfg = safeData.data.shop?.displayConfigMeta?.value;
       if (rawDisplayCfg) {
@@ -880,8 +883,9 @@ export const loader = async ({ request }) => {
           };
         });
 
-      // Parse Automatic Discounts
+      // Parse Automatic Discounts (supports DiscountAutomaticApp, DiscountAutomaticBasic, DiscountAutomaticBxgy)
       const autoDiscounts = (data.data.automaticDiscountNodes?.nodes || [])
+        .map((node) => ({ ...node, automaticDiscount: node.discount || node.automaticDiscount }))
         .filter((node) => node.automaticDiscount)
         .map((node) => {
           const disc = node.automaticDiscount;
@@ -2036,9 +2040,13 @@ export const action = async ({ request }) => {
                   },
                 },
               );
-              const appUpdErrors = appUpdateJson?.data?.discountAutomaticAppUpdate?.userErrors || [];
+              const appUpdErrors =
+                appUpdateJson?.errors ||
+                appUpdateJson?.data?.discountAutomaticAppUpdate?.userErrors ||
+                [];
               if (appUpdErrors.length > 0) {
-                return { error: appUpdErrors[0].message };
+                console.error("[discountAutomaticAppUpdate] failed:", JSON.stringify(appUpdErrors));
+                return { error: appUpdErrors[0].message || "Failed updating channel automatic discount" };
               }
               await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
               return {
@@ -2370,11 +2378,19 @@ export const action = async ({ request }) => {
             },
           });
           const appDiscountJson = await appDiscountRes.json();
-          const appErrors = appDiscountJson.data?.discountAutomaticAppCreate?.userErrors || [];
+          const appErrors =
+            appDiscountJson.errors ||
+            appDiscountJson.data?.discountAutomaticAppCreate?.userErrors ||
+            [];
           if (appErrors.length > 0) {
-            return { error: appErrors[0].message };
+            console.error("[discountAutomaticAppCreate] failed:", JSON.stringify(appDiscountJson));
+            return { error: appErrors[0].message || "Gagal membuat Channel Automatic Discount Function" };
           }
           const createdAppId = appDiscountJson.data?.discountAutomaticAppCreate?.automaticAppDiscount?.discountId;
+          if (!createdAppId) {
+            console.error("[discountAutomaticAppCreate] missing discountId:", JSON.stringify(appDiscountJson));
+            return { error: "Shopify tidak mengembalikan ID diskon untuk Channel Automatic Function." };
+          }
           await enqueueStorefrontSync(actionShopKey, admin).catch((bgErr) => {
             console.error("Storefront sync error:", bgErr);
           });
@@ -2643,7 +2659,7 @@ export const action = async ({ request }) => {
         }
       }
       if (channel === "mobile" || channel === "web") {
-        await ensureChannelValidatorActive(admin, session?.shop).catch(() => {});
+        await ensureChannelValidatorActive(admin, session?.shop).catch(() => { });
       }
       // Background coalesced storefront sync so UI response is instant (< 300ms)
       enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
@@ -10683,80 +10699,4 @@ export default function Index() {
               setPreviewWidgetTitle={setPreviewWidgetTitle}
               storeCollections={storeCollections}
               storeProducts={storeProducts}
-              theme={theme}
-              title={title}
-              toggleStudioFullscreen={toggleStudioFullscreen}
-            />
-          </div>
-        )}
-
-        <PromoSecondaryViews
-          activeDiscounts={activeDiscounts}
-          activeTab={activeTab}
-          analytics={analytics}
-          bulkCharset={bulkCharset}
-          bulkCodeCount={bulkCodeCount}
-          bulkCodeLength={bulkCodeLength}
-          bulkCodeType={bulkCodeType}
-          bulkDiscountId={bulkDiscountId}
-          bulkEmail={bulkEmail}
-          bulkPrefix={bulkPrefix}
-          bulkSuffix={bulkSuffix}
-          cleanPromoTitle={cleanPromoTitle}
-          code={code}
-          deleteConfirmDiscount={deleteConfirmDiscount}
-          discounts={discounts}
-          fetcher={fetcher}
-          generatedCodesResult={generatedCodesResult}
-          getProductDetails={getProductDetails}
-          getPromoType={getPromoType}
-          handleConfirmDelete={handleConfirmDelete}
-          handleDiscardChanges={handleDiscardChanges}
-          interceptionLogs={interceptionLogs}
-          isBulkModalOpen={isBulkModalOpen}
-          isDarkMode={isDarkMode}
-          isDiscardModalOpen={isDiscardModalOpen}
-          isLoading={isLoading}
-          lang={lang}
-          loaderData={loaderData}
-          revalidator={revalidator}
-          selectedProductIds={selectedProductIds}
-          setActiveTab={setActiveTab}
-          setBulkCharset={setBulkCharset}
-          setBulkCodeCount={setBulkCodeCount}
-          setBulkCodeLength={setBulkCodeLength}
-          setBulkCodeType={setBulkCodeType}
-          setBulkDiscountId={setBulkDiscountId}
-          setBulkEmail={setBulkEmail}
-          setBulkPrefix={setBulkPrefix}
-          setBulkSuffix={setBulkSuffix}
-          setDeleteConfirmDiscount={setDeleteConfirmDiscount}
-          setIsBulkModalOpen={setIsBulkModalOpen}
-          setIsDiscardModalOpen={setIsDiscardModalOpen}
-          setIsOfferDisplayModalOpen={setIsOfferDisplayModalOpen}
-          setSuccessModalData={setSuccessModalData}
-          setViewingProductsDiscount={setViewingProductsDiscount}
-          shopInfo={shopInfo}
-          successModalData={successModalData}
-          t={t}
-          theme={theme}
-          title={title}
-          viewingProductsDiscount={viewingProductsDiscount}
-        />
-        {/* INVISIBLE CLICK SHIELD WHILE TOP SHOPIFY TOAST SHOWS PROCESSING STATUS */}
-        {processingState && (
-          <div
-            aria-hidden="true"
-            style={{
-              position: "fixed",
-              inset: 0,
-              background: "transparent",
-              zIndex: 99998,
-              cursor: "wait",
-            }}
-          />
-        )}
-      </div>
-    </div>
-  );
-}
+... [truncated for diff preview]
