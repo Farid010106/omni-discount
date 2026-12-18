@@ -1,11 +1,11 @@
 import db from "../db.server.js";
 import { enqueuePersistentSyncJob } from "./syncJobQueue.server.js";
 import {
-  BoundedTtlCache,
   CoalescedShopTaskQueue,
   executeShopifyGraphql,
   runWithConcurrency,
 } from "./shopifyResilience.server.js";
+import { activatedValidationShops } from "./promoCache.server.js";
 
 const storefrontSyncQueue = new CoalescedShopTaskQueue();
 
@@ -1278,17 +1278,8 @@ export async function bulkAddShopifyRedeemCodes(admin, formData) {
   }
 }
 
-const activatedValidationShops = new BoundedTtlCache({
-  ttlMs: 6 * 60 * 60 * 1000,
-  maxEntries: 500,
-});
-
-/**
- * Ensures the app's `channel-validator` Cart & Checkout Validation function
- * is registered and enabled on the merchant's store (`Settings -> Checkout -> Checkout rules`).
- */
 export async function ensureChannelValidatorActive(admin, shopKey = "") {
-  if (shopKey && activatedValidationShops.has(shopKey)) {
+  if (shopKey && (await activatedValidationShops.has(shopKey))) {
     return { active: true, cached: true };
   }
 
@@ -1320,7 +1311,7 @@ export async function ensureChannelValidatorActive(admin, shopKey = "") {
 
     if (existing) {
       if (existing.enabled) {
-        if (shopKey) activatedValidationShops.set(shopKey, true);
+        if (shopKey) await activatedValidationShops.set(shopKey, true);
         return { active: true, id: existing.id };
       }
       const updJson = await executeShopifyGraphql(
@@ -1352,7 +1343,7 @@ export async function ensureChannelValidatorActive(admin, shopKey = "") {
       );
       const updated = updJson?.data?.validationUpdate?.validation;
       if (updated?.enabled) {
-        if (shopKey) activatedValidationShops.set(shopKey, true);
+        if (shopKey) await activatedValidationShops.set(shopKey, true);
         return { active: true, id: updated.id };
       }
       return {
@@ -1392,7 +1383,7 @@ export async function ensureChannelValidatorActive(admin, shopKey = "") {
     );
     const created = createJson?.data?.validationCreate?.validation;
     if (created?.id && created?.enabled) {
-      if (shopKey) activatedValidationShops.set(shopKey, true);
+      if (shopKey) await activatedValidationShops.set(shopKey, true);
       return { active: true, id: created.id };
     }
     return {

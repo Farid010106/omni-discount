@@ -22,20 +22,25 @@ import {
   bulkAddShopifyRedeemCodes,
   ensureChannelValidatorActive,
 } from "../utils/promoStorefrontSync.server";
-import { BoundedTtlCache, executeShopifyGraphql, runWithConcurrency } from "../utils/shopifyResilience.server";
+import { executeShopifyGraphql, runWithConcurrency } from "../utils/shopifyResilience.server";
+import {
+  shopCatalogCache,
+  ordersAnalyticsCache,
+  checkoutProfilesCache,
+} from "../utils/promoCache.server";
 import { resolveOrderDiscountCounts } from "../utils/promoOrderTracking.server";
 import db from "../db.server";
 
 export { stripPromoChannelPrefix };
 
-const shopCatalogCache = new BoundedTtlCache({ ttlMs: 3 * 60 * 1000, maxEntries: 200 });
-const ordersAnalyticsCache = new BoundedTtlCache({ ttlMs: 60 * 1000, maxEntries: 200 });
-const checkoutProfilesCache = new BoundedTtlCache({ ttlMs: 5 * 60 * 1000, maxEntries: 200 });
-
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shopKey = session?.shop || "_default";
-  const cachedEntry = shopCatalogCache.get(shopKey);
+  const [cachedEntry, cachedProfiles, cachedOrdersStats] = await Promise.all([
+    shopCatalogCache.get(shopKey),
+    checkoutProfilesCache.get(shopKey),
+    ordersAnalyticsCache.get(shopKey),
+  ]);
   const isProductsCached = Boolean(cachedEntry);
 
   const queryDiscountsOnly = `#graphql
@@ -672,7 +677,6 @@ export const loader = async ({ request }) => {
   // Query recent Shopify Orders (paginated), total order count, and Checkout Profiles in parallel with discounts
   const activeQuery = isProductsCached ? queryDiscountsOnly : query;
 
-  const cachedProfiles = checkoutProfilesCache.get(shopKey);
   const checkoutProfilesPromise = cachedProfiles
     ? Promise.resolve(cachedProfiles)
     : executeShopifyGraphql(
@@ -692,18 +696,17 @@ export const loader = async ({ request }) => {
           }
         `,
     )
-      .then((resJson) => {
-        checkoutProfilesCache.set(shopKey, resJson);
+      .then(async (resJson) => {
+        await checkoutProfilesCache.set(shopKey, resJson);
         return resJson;
       })
       .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
 
-  const cachedOrdersStats = ordersAnalyticsCache.get(shopKey);
   const ordersPromise = cachedOrdersStats
     ? Promise.resolve(cachedOrdersStats)
-    : resolveOrderDiscountCounts(admin, db, shopKey).then((stats) => {
+    : resolveOrderDiscountCounts(admin, db, shopKey).then(async (stats) => {
       if (stats && !stats.ordersScopeMissing) {
-        ordersAnalyticsCache.set(shopKey, stats);
+        await ordersAnalyticsCache.set(shopKey, stats);
       }
       return stats;
     });
@@ -779,7 +782,7 @@ export const loader = async ({ request }) => {
             variantCount: p.variants?.nodes?.length || 1,
           };
         });
-        shopCatalogCache.set(shopKey, {
+        await shopCatalogCache.set(shopKey, {
           shop,
           collections,
           products,

@@ -1,6 +1,7 @@
 import { authenticate } from "../shopify.server";
 import db from "../db.server";
 import { purgeShopTenantData } from "../utils/webhookOrderAnalytics.server";
+import { purgeShopCaches } from "../utils/promoCache.server";
 
 export const action = async ({ request }) => {
   const { shop, session, topic } = await authenticate.webhook(request);
@@ -12,7 +13,7 @@ export const action = async ({ request }) => {
   if (session) {
     await db.session.deleteMany({ where: { shop } });
   }
-  await purgeShopTenantData(db, shop);
+  await Promise.all([purgeShopTenantData(db, shop), purgeShopCaches(shop)]);
 
   return new Response();
 };
