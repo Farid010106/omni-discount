@@ -22,19 +22,25 @@ import {
   bulkAddShopifyRedeemCodes,
   ensureChannelValidatorActive,
 } from "../utils/promoStorefrontSync.server";
-import { BoundedTtlCache, executeShopifyGraphql } from "../utils/shopifyResilience.server";
-import { fetchOrderDiscountCounts } from "../utils/promoOrderTracking.server";
+import { executeShopifyGraphql, runWithConcurrency } from "../utils/shopifyResilience.server";
+import {
+  shopCatalogCache,
+  ordersAnalyticsCache,
+  checkoutProfilesCache,
+} from "../utils/promoCache.server";
+import { resolveOrderDiscountCounts } from "../utils/promoOrderTracking.server";
+import db from "../db.server";
 
 export { stripPromoChannelPrefix };
-
-const shopCatalogCache = new BoundedTtlCache({ ttlMs: 3 * 60 * 1000, maxEntries: 200 });
-const ordersAnalyticsCache = new BoundedTtlCache({ ttlMs: 60 * 1000, maxEntries: 200 });
-const checkoutProfilesCache = new BoundedTtlCache({ ttlMs: 5 * 60 * 1000, maxEntries: 200 });
 
 export const loader = async ({ request }) => {
   const { admin, session } = await authenticate.admin(request);
   const shopKey = session?.shop || "_default";
-  const cachedEntry = shopCatalogCache.get(shopKey);
+  const [cachedEntry, cachedProfiles, cachedOrdersStats] = await Promise.all([
+    shopCatalogCache.get(shopKey),
+    checkoutProfilesCache.get(shopKey),
+    ordersAnalyticsCache.get(shopKey),
+  ]);
   const isProductsCached = Boolean(cachedEntry);
 
   const queryDiscountsOnly = `#graphql
@@ -190,7 +196,7 @@ export const loader = async ({ request }) => {
           }
         }
       }
-      automaticDiscountNodes(first: 50, reverse: true) {
+      automaticDiscountNodes: discountNodes(first: 50, reverse: true, query: "method:automatic") {
         nodes {
           id
           metafield(namespace: "custom", key: "discount_mode") {
@@ -211,8 +217,20 @@ export const loader = async ({ request }) => {
           promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
             value
           }
-          automaticDiscount {
+          channelConfigMeta: metafield(namespace: "custom", key: "channel_config") {
+            value
+          }
+          discount {
             __typename
+            ... on DiscountAutomaticApp {
+              title
+              status
+              startsAt
+              createdAt
+              endsAt
+              asyncUsageCount
+              discountClasses
+            }
             ... on DiscountAutomaticBasic {
               title
               status
@@ -501,7 +519,7 @@ export const loader = async ({ request }) => {
           }
         }
       }
-      automaticDiscountNodes(first: 50, reverse: true) {
+      automaticDiscountNodes: discountNodes(first: 50, reverse: true, query: "method:automatic") {
         nodes {
           id
           metafield(namespace: "custom", key: "discount_mode") {
@@ -522,8 +540,20 @@ export const loader = async ({ request }) => {
           promoTemplateMeta: metafield(namespace: "custom", key: "promo_template") {
             value
           }
-          automaticDiscount {
+          channelConfigMeta: metafield(namespace: "custom", key: "channel_config") {
+            value
+          }
+          discount {
             __typename
+            ... on DiscountAutomaticApp {
+              title
+              status
+              startsAt
+              createdAt
+              endsAt
+              asyncUsageCount
+              discountClasses
+            }
             ... on DiscountAutomaticBasic {
               title
               status
@@ -647,12 +677,11 @@ export const loader = async ({ request }) => {
   // Query recent Shopify Orders (paginated), total order count, and Checkout Profiles in parallel with discounts
   const activeQuery = isProductsCached ? queryDiscountsOnly : query;
 
-  const cachedProfiles = checkoutProfilesCache.get(shopKey);
   const checkoutProfilesPromise = cachedProfiles
     ? Promise.resolve(cachedProfiles)
     : executeShopifyGraphql(
-        admin,
-        `#graphql
+      admin,
+      `#graphql
           query GetCheckoutProfilesForFreeGift {
             checkoutProfiles(first: 15) {
               nodes {
@@ -666,22 +695,21 @@ export const loader = async ({ request }) => {
             }
           }
         `,
-      )
-        .then((resJson) => {
-          checkoutProfilesCache.set(shopKey, resJson);
-          return resJson;
-        })
-        .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
+    )
+      .then(async (resJson) => {
+        await checkoutProfilesCache.set(shopKey, resJson);
+        return resJson;
+      })
+      .catch(() => ({ data: { checkoutProfiles: { nodes: [] } } }));
 
-  const cachedOrdersStats = ordersAnalyticsCache.get(shopKey);
   const ordersPromise = cachedOrdersStats
     ? Promise.resolve(cachedOrdersStats)
-    : fetchOrderDiscountCounts(admin).then((stats) => {
-        if (stats && !stats.ordersScopeMissing) {
-          ordersAnalyticsCache.set(shopKey, stats);
-        }
-        return stats;
-      });
+    : resolveOrderDiscountCounts(admin, db, shopKey).then(async (stats) => {
+      if (stats && !stats.ordersScopeMissing) {
+        await ordersAnalyticsCache.set(shopKey, stats);
+      }
+      return stats;
+    });
   const validationPromise = ensureChannelValidatorActive(admin, shopKey).catch(() => ({ active: false }));
   const mainQueryPromise = executeShopifyGraphql(admin, activeQuery).catch((err) => {
     console.warn("Main discounts GraphQL query failed:", err?.message);
@@ -723,6 +751,9 @@ export const loader = async ({ request }) => {
 
   try {
     const safeData = data || {};
+    if (Array.isArray(safeData.errors) && safeData.errors.length > 0) {
+      console.warn("[loader] Main GraphQL warnings:", JSON.stringify(safeData.errors));
+    }
     if (safeData.data) {
       const rawDisplayCfg = safeData.data.shop?.displayConfigMeta?.value;
       if (rawDisplayCfg) {
@@ -751,7 +782,7 @@ export const loader = async ({ request }) => {
             variantCount: p.variants?.nodes?.length || 1,
           };
         });
-        shopCatalogCache.set(shopKey, {
+        await shopCatalogCache.set(shopKey, {
           shop,
           collections,
           products,
@@ -855,8 +886,9 @@ export const loader = async ({ request }) => {
           };
         });
 
-      // Parse Automatic Discounts
+      // Parse Automatic Discounts (supports DiscountAutomaticApp, DiscountAutomaticBasic, DiscountAutomaticBxgy)
       const autoDiscounts = (data.data.automaticDiscountNodes?.nodes || [])
+        .map((node) => ({ ...node, automaticDiscount: node.discount || node.automaticDiscount }))
         .filter((node) => node.automaticDiscount)
         .map((node) => {
           const disc = node.automaticDiscount;
@@ -879,7 +911,24 @@ export const loader = async ({ request }) => {
           let autoMinReqType = "none";
           let autoMinReqValue = "0";
           const autoMinReq = disc.minimumRequirement;
-          if (isBxgyNode) {
+          if (disc.__typename === "DiscountAutomaticApp" && node?.channelConfigMeta?.value) {
+            try {
+              const appCfg = JSON.parse(node.channelConfigMeta.value);
+              if (appCfg?.minRequirementType === "quantity" && Number(appCfg.minRequirementValue) > 0) {
+                autoMinQty = parseInt(appCfg.minRequirementValue, 10);
+                autoMinReqText = `Min. ${autoMinQty} items`;
+                autoMinReqType = "quantity";
+                autoMinReqValue = String(autoMinQty);
+              } else if (appCfg?.minRequirementType === "subtotal" && Number(appCfg.minRequirementValue) > 0) {
+                const amt = parseFloat(appCfg.minRequirementValue);
+                autoMinReqText = `Min. Rp ${amt.toLocaleString("id-ID")}`;
+                autoMinReqType = "subtotal";
+                autoMinReqValue = String(amt);
+              }
+            } catch {
+              /* ignore malformed JSON */
+            }
+          } else if (isBxgyNode) {
             const buyAmt = disc.customerBuys?.value?.amount;
             const buyQty = disc.customerBuys?.value?.quantity;
             if (buyAmt) {
@@ -966,7 +1015,6 @@ export const action = async ({ request }) => {
   try {
     const { admin, session } = await authenticate.admin(request);
     const actionShopKey = session?.shop || "_default";
-    ordersAnalyticsCache.delete(actionShopKey);
     const formData = await request.formData();
     const actionType = formData.get("actionType")?.toString() || "CREATE_DISCOUNT";
 
@@ -1008,12 +1056,159 @@ export const action = async ({ request }) => {
       try {
         const res = await admin.graphql(deleteMutation, { variables: { id } });
         const json = await res.json();
-        // Sync storefront so metafields & store state are guaranteed updated (coalesced per shop)
-        await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+        // Coalesced storefront sync in background so delete response returns immediately
+        enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
         return { success: true, actionType, result: json };
       } catch (delErr) {
         return { error: delErr.message };
       }
+    }
+
+    // 1b. BULK DELETE DISCOUNTS (RATE-LIMIT SAFE CONCURRENCY)
+    if (actionType === "BULK_DELETE_DISCOUNTS") {
+      let rawItems = [];
+      try {
+        rawItems = JSON.parse(formData.get("items")?.toString() || formData.get("ids")?.toString() || "[]");
+      } catch {
+        rawItems = [];
+      }
+      const normalizedItems = (Array.isArray(rawItems) ? rawItems : [])
+        .map((entry) => (typeof entry === "string" ? { id: entry, isAutomatic: entry.includes("DiscountAutomaticNode") } : entry))
+        .filter((entry) => typeof entry?.id === "string" && entry.id.startsWith("gid://shopify/"));
+      if (normalizedItems.length === 0) {
+        return { success: true, actionType, count: 0 };
+      }
+      const deletedIds = [];
+      let deletedCount = 0;
+      let firstError = "";
+      await runWithConcurrency(normalizedItems, 4, async ({ id, isAutomatic }) => {
+        const isAuto = Boolean(isAutomatic || id.includes("DiscountAutomaticNode"));
+        const mutation = isAuto
+          ? `#graphql
+              mutation BulkDeleteAutoDiscount($id: ID!) {
+                discountAutomaticDelete(id: $id) {
+                  deletedAutomaticDiscountId
+                  userErrors { field message }
+                }
+              }
+            `
+          : `#graphql
+              mutation BulkDeleteCodeDiscount($id: ID!) {
+                discountCodeDelete(id: $id) {
+                  deletedCodeDiscountId
+                  userErrors { field message }
+                }
+              }
+            `;
+        try {
+          const json = await executeShopifyGraphql(admin, mutation, { variables: { id } });
+          const uErrs =
+            json?.errors ||
+            json?.data?.discountAutomaticDelete?.userErrors ||
+            json?.data?.discountCodeDelete?.userErrors ||
+            [];
+          if (uErrs.length > 0) {
+            if (!firstError) firstError = uErrs[0].message;
+          } else {
+            deletedCount++;
+            deletedIds.push(id);
+          }
+        } catch (err) {
+          if (!firstError) firstError = err.message;
+        }
+      });
+      // Run catalog metafield reconciliation asynchronously so bulk delete completes in <1s
+      enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+      if (deletedCount === 0 && firstError) {
+        return { error: firstError };
+      }
+      return { success: true, actionType, count: deletedCount, deletedIds };
+    }
+
+    // 1c. BULK SET STATUS (ACTIVE / DISABLED)
+    if (actionType === "BULK_SET_STATUS") {
+      let rawItems = [];
+      try {
+        rawItems = JSON.parse(formData.get("items")?.toString() || formData.get("ids")?.toString() || "[]");
+      } catch {
+        rawItems = [];
+      }
+      const targetStatus = formData.get("targetStatus")?.toString()?.toUpperCase() === "ACTIVE" ? "ACTIVE" : "DISABLED";
+      const activate = targetStatus === "ACTIVE";
+      const normalizedItems = (Array.isArray(rawItems) ? rawItems : [])
+        .map((entry) => (typeof entry === "string" ? { id: entry, isAutomatic: entry.includes("DiscountAutomaticNode") } : entry))
+        .filter((entry) => typeof entry?.id === "string" && entry.id.startsWith("gid://shopify/"));
+      if (normalizedItems.length === 0) {
+        return { success: true, actionType, targetStatus, count: 0 };
+      }
+      const updatedIds = [];
+      let updatedCount = 0;
+      let firstError = "";
+      await runWithConcurrency(normalizedItems, 4, async ({ id, isAutomatic }) => {
+        const isAuto = Boolean(isAutomatic || id.includes("DiscountAutomaticNode"));
+        let mutation;
+        if (isAuto) {
+          mutation = activate
+            ? `#graphql
+                mutation BulkActivateAuto($id: ID!) {
+                  discountAutomaticActivate(id: $id) {
+                    automaticDiscountNode { id }
+                    userErrors { field message }
+                  }
+                }
+              `
+            : `#graphql
+                mutation BulkDeactivateAuto($id: ID!) {
+                  discountAutomaticDeactivate(id: $id) {
+                    automaticDiscountNode { id }
+                    userErrors { field message }
+                  }
+                }
+              `;
+        } else {
+          mutation = activate
+            ? `#graphql
+                mutation BulkActivateCode($id: ID!) {
+                  discountCodeActivate(id: $id) {
+                    codeDiscountNode { id }
+                    userErrors { field message }
+                  }
+                }
+              `
+            : `#graphql
+                mutation BulkDeactivateCode($id: ID!) {
+                  discountCodeDeactivate(id: $id) {
+                    codeDiscountNode { id }
+                    userErrors { field message }
+                  }
+                }
+              `;
+        }
+        try {
+          const json = await executeShopifyGraphql(admin, mutation, { variables: { id } });
+          const uErrs =
+            json?.errors ||
+            json?.data?.discountAutomaticActivate?.userErrors ||
+            json?.data?.discountAutomaticDeactivate?.userErrors ||
+            json?.data?.discountCodeActivate?.userErrors ||
+            json?.data?.discountCodeDeactivate?.userErrors ||
+            [];
+          if (uErrs.length > 0) {
+            if (!firstError) firstError = uErrs[0].message;
+          } else {
+            updatedCount++;
+            updatedIds.push(id);
+          }
+        } catch (err) {
+          if (!firstError) firstError = err.message;
+        }
+      });
+      // Run catalog metafield reconciliation asynchronously so Set status completes in <1s
+      enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+      if (updatedCount === 0 && firstError) {
+        return { error: firstError };
+      }
+      return { success: true, actionType, targetStatus, count: updatedCount, updatedIds };
     }
 
     // 2. TOGGLE STATUS (ACTIVATE / DEACTIVATE)
@@ -1084,7 +1279,7 @@ export const action = async ({ request }) => {
         }
         // Sync storefront synchronously (diffed so only changed metafields are written)
         const nextShopifyStatus = isCurrentlyActive ? "EXPIRED" : "ACTIVE";
-        await enqueueStorefrontSync(actionShopKey, admin, null, null, { id, status: nextShopifyStatus }).catch((err) => console.error("enqueueStorefrontSync error:", err));
+        enqueueStorefrontSync(actionShopKey, admin, null, null, { id, status: nextShopifyStatus }).catch((err) => console.error("enqueueStorefrontSync error:", err));
         return { success: true, actionType, id, newStatus: nextShopifyStatus, result: json };
       } catch (togErr) {
         return { error: togErr.message };
@@ -1925,6 +2120,97 @@ export const action = async ({ request }) => {
         const isAuto = editId.includes("DiscountAutomaticNode") || discountMethod === "automatic";
 
         if (isAuto) {
+          let isAppFunctionNode = false;
+          try {
+            const typeCheckJson = await executeShopifyGraphql(
+              admin,
+              `#graphql
+                query CheckAutoNodeType($id: ID!) {
+                  discountNode(id: $id) {
+                    discount {
+                      __typename
+                    }
+                  }
+                }
+              `,
+              { variables: { id: editId } },
+            );
+            isAppFunctionNode = typeCheckJson?.data?.discountNode?.discount?.__typename === "DiscountAutomaticApp";
+          } catch {
+            isAppFunctionNode = false;
+          }
+
+          if (isAppFunctionNode) {
+            try {
+              const updatedChannelCfg = {
+                channel: channel || "all",
+                mode,
+                title: title || finalTitle || "Diskon Otomatis",
+                discountType: isPercentage ? "percentage" : "fixed",
+                value: discountValue,
+                minRequirementType: minReqType,
+                minRequirementValue: minReqValue,
+                appliesTo,
+                productIds: appliesTo === "specific" ? productGids : [],
+              };
+              const appUpdateJson = await executeShopifyGraphql(
+                admin,
+                `#graphql
+                  mutation UpdateChannelAutomaticAppDiscount($id: ID!, $automaticAppDiscount: DiscountAutomaticAppInput!) {
+                    discountAutomaticAppUpdate(id: $id, automaticAppDiscount: $automaticAppDiscount) {
+                      automaticAppDiscount {
+                        discountId
+                        title
+                        status
+                      }
+                      userErrors {
+                        field
+                        message
+                      }
+                    }
+                  }
+                `,
+                {
+                  variables: {
+                    id: editId,
+                    automaticAppDiscount: {
+                      title: finalTitle,
+                      discountClasses: appliesTo === "all" ? ["ORDER", "PRODUCT"] : ["PRODUCT"],
+                      combinesWith,
+                      metafields: [
+                        {
+                          namespace: "custom",
+                          key: "channel_config",
+                          type: "json",
+                          value: JSON.stringify(updatedChannelCfg),
+                        },
+                      ],
+                    },
+                  },
+                },
+              );
+              const appUpdErrors =
+                appUpdateJson?.errors ||
+                appUpdateJson?.data?.discountAutomaticAppUpdate?.userErrors ||
+                [];
+              if (appUpdErrors.length > 0) {
+                console.error("[discountAutomaticAppUpdate] failed:", JSON.stringify(appUpdErrors));
+                return { error: appUpdErrors[0].message || "Failed updating channel automatic discount" };
+              }
+              await enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
+              return {
+                success: true,
+                actionType: "UPDATE_DISCOUNT",
+                updatedTitle: title || "Diskon Otomatis",
+                updatedId: editId,
+                isAutomatic: true,
+                channelScopedFunction: true,
+              };
+            } catch (appUpdErr) {
+              return { error: "Gagal memperbarui Channel Automatic Discount Function: " + appUpdErr.message };
+            }
+          }
+
           const updateAutoMutation = `#graphql
           mutation UpdateCustomAutomaticDiscount($id: ID!, $automaticBasicDiscount: DiscountAutomaticBasicInput!) {
             discountAutomaticBasicUpdate(id: $id, automaticBasicDiscount: $automaticBasicDiscount) {
@@ -2176,8 +2462,101 @@ export const action = async ({ request }) => {
       }
     }
 
-    // IF AUTOMATIC DISCOUNT (NO CODE NEEDED - TIERED, COMBINED, SHIPPING, ETC.)
+    // IF AUTOMATIC DISCOUNT (NO CODE NEEDED - TIERED, COMBINED, SHIPPING, OR CHANNEL-SCOPED FUNCTION)
     if (discountMethod === "automatic") {
+      const useChannelFunction = (channel === "mobile" || channel === "web") && promoTemplate !== "shipping_discount";
+      const autoCreateMode = formData.get("mode")?.toString() || "live";
+      const channelFnConfig = {
+        channel,
+        mode: autoCreateMode,
+        title: title || finalTitle || "Diskon Otomatis",
+        discountType: isPercentage ? "percentage" : "fixed",
+        value: discountValue,
+        minRequirementType: minReqType,
+        minRequirementValue: minReqValue,
+        appliesTo,
+        productIds: appliesTo === "specific" ? productGids : [],
+      };
+
+      if (useChannelFunction) {
+        try {
+          const createAppAutoMutation = `#graphql
+            mutation CreateChannelAutomaticAppDiscount($automaticAppDiscount: DiscountAutomaticAppInput!) {
+              discountAutomaticAppCreate(automaticAppDiscount: $automaticAppDiscount) {
+                automaticAppDiscount {
+                  discountId
+                  title
+                  status
+                }
+                userErrors {
+                  field
+                  message
+                }
+              }
+            }
+          `;
+          const appDiscountRes = await admin.graphql(createAppAutoMutation, {
+            variables: {
+              automaticAppDiscount: {
+                title: finalTitle,
+                functionHandle: "omnipromo-channel-discount",
+                startsAt: new Date().toISOString(),
+                discountClasses: appliesTo === "all" ? ["ORDER", "PRODUCT"] : ["PRODUCT"],
+                combinesWith,
+                metafields: [
+                  {
+                    namespace: "custom",
+                    key: "channel_config",
+                    type: "json",
+                    value: JSON.stringify(channelFnConfig),
+                  },
+                  {
+                    namespace: "custom",
+                    key: "discount_mode",
+                    type: "single_line_text_field",
+                    value: autoCreateMode,
+                  },
+                  {
+                    namespace: "custom",
+                    key: "channel",
+                    type: "single_line_text_field",
+                    value: channel,
+                  },
+                ],
+              },
+            },
+          });
+          const appDiscountJson = await appDiscountRes.json();
+          const appErrors =
+            appDiscountJson.errors ||
+            appDiscountJson.data?.discountAutomaticAppCreate?.userErrors ||
+            [];
+          if (appErrors.length > 0) {
+            console.error("[discountAutomaticAppCreate] failed:", JSON.stringify(appDiscountJson));
+            return { error: appErrors[0].message || "Gagal membuat Channel Automatic Discount Function" };
+          }
+          const createdAppId = appDiscountJson.data?.discountAutomaticAppCreate?.automaticAppDiscount?.discountId;
+          if (!createdAppId) {
+            console.error("[discountAutomaticAppCreate] missing discountId:", JSON.stringify(appDiscountJson));
+            return { error: "Shopify tidak mengembalikan ID diskon untuk Channel Automatic Function." };
+          }
+          await enqueueStorefrontSync(actionShopKey, admin).catch((bgErr) => {
+            console.error("Storefront sync error:", bgErr);
+          });
+          return {
+            success: true,
+            actionType: "CREATE_DISCOUNT",
+            createdTitle: title || "Diskon Otomatis",
+            createdId: createdAppId,
+            mode: autoCreateMode,
+            isAutomatic: true,
+            channelScopedFunction: true,
+          };
+        } catch (fnErr) {
+          return { error: "Gagal membuat Channel Automatic Discount Function: " + fnErr.message };
+        }
+      }
+
       const createAutoMutation = `#graphql
       mutation CreateCustomAutomaticDiscount($automaticBasicDiscount: DiscountAutomaticBasicInput!) {
         discountAutomaticBasicCreate(automaticBasicDiscount: $automaticBasicDiscount) {
@@ -2429,7 +2808,7 @@ export const action = async ({ request }) => {
         }
       }
       if (channel === "mobile" || channel === "web") {
-        await ensureChannelValidatorActive(admin, session?.shop).catch(() => {});
+        await ensureChannelValidatorActive(admin, session?.shop).catch(() => { });
       }
       // Background coalesced storefront sync so UI response is instant (< 300ms)
       enqueueStorefrontSync(actionShopKey, admin).catch((err) => console.error("enqueueStorefrontSync error:", err));
@@ -2632,6 +3011,12 @@ export default function Index() {
 
   // Modern Enterprise Delete Confirmation Modal State
   const [deleteConfirmDiscount, setDeleteConfirmDiscount] = useState(null);
+  const [selectedBulkIds, setSelectedBulkIds] = useState([]);
+  const [isBulkStatusMenuOpen, setIsBulkStatusMenuOpen] = useState(false);
+  const [bulkStatusMenuPos, setBulkStatusMenuPos] = useState(null);
+  const [bulkStatusConfirm, setBulkStatusConfirm] = useState(null);
+  const [bulkDeleteConfirmIds, setBulkDeleteConfirmIds] = useState(null);
+  const bulkStatusBtnRef = useRef(null);
 
   // Helper to extract full product information (image, price, handle)
   const getProductDetails = (rawProd) => {
@@ -3594,6 +3979,36 @@ export default function Index() {
           ? "Discount successfully deleted from Shopify"
           : "Diskon berhasil dihapus dari Shopify"
       );
+    } else if (fetcher.data?.actionType === "BULK_DELETE_DISCOUNTS" && fetcher.data?.success) {
+      const removedIds = Array.isArray(fetcher.data.deletedIds) ? fetcher.data.deletedIds : [];
+      if (removedIds.length > 0) {
+        setDeletedDiscountIds((prev) => Array.from(new Set([...prev, ...removedIds])));
+      }
+      setBulkDeleteConfirmIds(null);
+      setSelectedBulkIds([]);
+      shopify.toast.show(
+        lang === "en"
+          ? `Deleted ${fetcher.data.count || 0} discount(s) from Shopify`
+          : `${fetcher.data.count || 0} diskon berhasil dihapus dari Shopify`
+      );
+    } else if (fetcher.data?.actionType === "BULK_SET_STATUS" && fetcher.data?.success) {
+      const updatedIds = Array.isArray(fetcher.data.updatedIds) ? fetcher.data.updatedIds : [];
+      const nextDisplayStatus = fetcher.data.targetStatus === "ACTIVE" ? "ACTIVE" : "EXPIRED";
+      if (updatedIds.length > 0) {
+        setStatusOverrides((prev) => {
+          const next = { ...prev };
+          for (const id of updatedIds) next[id] = nextDisplayStatus;
+          return next;
+        });
+      }
+      setBulkStatusConfirm(null);
+      setSelectedBulkIds([]);
+      const activeLabel = fetcher.data.targetStatus === "ACTIVE" ? (lang === "en" ? "Active" : "Aktif") : (lang === "en" ? "Disabled" : "Nonaktif");
+      shopify.toast.show(
+        lang === "en"
+          ? `Updated ${fetcher.data.count || 0} discount(s) to ${activeLabel}`
+          : `${fetcher.data.count || 0} diskon diubah menjadi ${activeLabel}`
+      );
     } else if (fetcher.data?.actionType === "SAVE_DISPLAY_SETTINGS") {
       shopify.toast.show(
         lang === "en"
@@ -3601,6 +4016,8 @@ export default function Index() {
           : "🎉 Pengaturan tampilan berhasil disimpan & aktif di tema toko!"
       );
     } else if (fetcher.data?.error) {
+      setBulkStatusConfirm(null);
+      setBulkDeleteConfirmIds(null);
       if (!processingState) {
         shopify.toast.show(`⚠️ ${fetcher.data.error}`, { isError: true });
       }
@@ -4709,6 +5126,93 @@ export default function Index() {
     );
   };
 
+  const handleToggleBulkSelectAll = () => {
+    const visibleIds = paginatedDiscounts.map((d) => d.id);
+    const allVisibleSelected = visibleIds.length > 0 && visibleIds.every((id) => selectedBulkIds.includes(id));
+    if (allVisibleSelected) {
+      setSelectedBulkIds((prev) => prev.filter((id) => !visibleIds.includes(id)));
+    } else {
+      setSelectedBulkIds((prev) => Array.from(new Set([...prev, ...visibleIds])));
+    }
+  };
+
+  const handleToggleBulkRow = (id) => {
+    setSelectedBulkIds((prev) =>
+      prev.includes(id) ? prev.filter((itemId) => itemId !== id) : [...prev, id],
+    );
+  };
+
+  const handleOpenBulkStatusConfirm = (targetStatus) => {
+    setIsBulkStatusMenuOpen(false);
+    if (selectedBulkIds.length === 0) return;
+    const selectedItems = selectedBulkIds
+      .map((id) => (effectiveDiscounts || []).find((d) => d.id === id))
+      .filter(Boolean);
+    const wantActive = targetStatus === "ACTIVE";
+    const actionableIds = selectedItems
+      .filter((d) => {
+        const itemActive = d.status === "ACTIVE" || d.status === "TEST_MODE";
+        return wantActive ? !itemActive : itemActive;
+      })
+      .map((d) => d.id);
+    const skippedCount = selectedItems.length - actionableIds.length;
+    if (actionableIds.length === 0) {
+      try {
+        shopify?.toast?.show(
+          wantActive
+            ? (lang === "en" ? "⚠️ Selected promotion(s) are already Active." : "⚠️ Promosi yang dipilih sudah berstatus Aktif.")
+            : (lang === "en" ? "⚠️ Selected promotion(s) are already Disabled." : "⚠️ Promosi yang dipilih sudah berstatus Nonaktif."),
+          { isError: true, duration: 3000 },
+        );
+      } catch (e) { }
+      return;
+    }
+    setBulkStatusConfirm({ targetStatus, ids: actionableIds, skippedCount });
+  };
+
+  const handleConfirmBulkSetStatus = () => {
+    if (!bulkStatusConfirm || !bulkStatusConfirm.ids?.length || isLoading) return;
+    const { targetStatus, ids: idsSnapshot } = bulkStatusConfirm;
+    const itemsPayload = idsSnapshot.map((id) => {
+      const found = (effectiveDiscounts || []).find((d) => d.id === id);
+      return { id, isAutomatic: Boolean(found?.isAutomatic || id.includes("DiscountAutomaticNode")) };
+    });
+    fetcher.submit(
+      {
+        actionType: "BULK_SET_STATUS",
+        ids: JSON.stringify(idsSnapshot),
+        items: JSON.stringify(itemsPayload),
+        targetStatus,
+      },
+      { method: "POST" },
+    );
+  };
+
+  const handleConfirmBulkDelete = () => {
+    if (!bulkDeleteConfirmIds || bulkDeleteConfirmIds.length === 0 || isLoading) return;
+    const idsToDelete = [...bulkDeleteConfirmIds];
+    const realIds = idsToDelete.filter((id) => typeof id === "string" && id.startsWith("gid://shopify/"));
+    if (realIds.length === 0) {
+      setBulkDeleteConfirmIds(null);
+      setSelectedBulkIds([]);
+      setDeletedDiscountIds((prev) => Array.from(new Set([...prev, ...idsToDelete])));
+      shopify?.toast?.show(lang === "en" ? "Discounts removed" : "Diskon berhasil dihapus");
+      return;
+    }
+    const itemsPayload = realIds.map((id) => {
+      const found = (effectiveDiscounts || []).find((d) => d.id === id);
+      return { id, isAutomatic: Boolean(found?.isAutomatic || id.includes("DiscountAutomaticNode")) };
+    });
+    fetcher.submit(
+      {
+        actionType: "BULK_DELETE_DISCOUNTS",
+        ids: JSON.stringify(realIds),
+        items: JSON.stringify(itemsPayload),
+      },
+      { method: "POST" },
+    );
+  };
+
   const handleCopyCode = (promoCode) => {
     if (!promoCode || promoCode === "NO_CODE") return;
     try {
@@ -5729,58 +6233,156 @@ export default function Index() {
               </div>
 
               {/* Table */}
-              <div style={{ overflowX: "auto" }}>
-                <table style={{ width: "100%", minWidth: "980px", tableLayout: "fixed", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
+              <div style={{ overflowX: "auto", overflowY: "visible" }}>
+                <table style={{ width: "100%", minWidth: "1000px", tableLayout: "fixed", borderCollapse: "collapse", textAlign: "left", fontSize: "13px" }}>
                   <colgroup>
-                    <col style={{ width: "26%" }} />
-                    <col style={{ width: "13%" }} />
+                    <col style={{ width: "42px" }} />
+                    <col style={{ width: "24%" }} />
+                    <col style={{ width: "12%" }} />
                     <col style={{ width: "15%" }} />
                     <col style={{ width: "14%" }} />
                     <col style={{ width: "10%" }} />
-                    <col style={{ width: "9%" }} />
-                    <col style={{ width: "13%" }} />
+                    <col style={{ width: "10%" }} />
+                    <col style={{ width: "12%" }} />
                   </colgroup>
                   <thead>
-                    <tr style={{ borderBottom: `1px solid ${theme.border}`, color: theme.textSecondary, fontWeight: 600, fontSize: "11px", letterSpacing: "0.03em", textTransform: "uppercase" }}>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colTitleCode}</th>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colChannel}</th>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colType}</th>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colAppliesTo}</th>
-                      <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colStatus}</th>
-                      <th
-                        onClick={() => {
-                          if (sortBy !== "last_edited") {
-                            setSortBy("last_edited");
-                            setSortOrder("desc");
-                          } else {
-                            setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"));
-                          }
-                        }}
-                        style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap", cursor: "pointer", userSelect: "none" }}
-                        title={lang === "en" ? "Sort by date (newest/oldest)" : "Urutkan berdasarkan tanggal (terbaru/terlama)"}
-                      >
-                        <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
-                          {t.colCreated}
-                          {sortBy === "last_edited" && (
-                            <span style={{ fontSize: "10px", color: sortOrder === "desc" ? "#008060" : theme.textSecondary }}>
-                              {sortOrder === "desc" ? "▼" : "▲"}
+                    {selectedBulkIds.length > 0 ? (
+                      <tr style={{ background: isDarkMode ? "#1E293B" : "#F7F7F7", borderBottom: `1px solid ${theme.border}` }}>
+                        <th style={{ padding: "10px 12px", textAlign: "center", verticalAlign: "middle" }}>
+                          <input
+                            type="checkbox"
+                            aria-label="Select all discounts"
+                            checked={paginatedDiscounts.length > 0 && paginatedDiscounts.every((d) => selectedBulkIds.includes(d.id))}
+                            onChange={handleToggleBulkSelectAll}
+                            style={{ width: "16px", height: "16px", accentColor: "#1A1D20", cursor: "pointer", verticalAlign: "middle" }}
+                          />
+                        </th>
+                        <th colSpan={7} style={{ padding: "8px 12px", textAlign: "left", verticalAlign: "middle", fontWeight: 500 }}>
+                          <div style={{ display: "flex", alignItems: "center", gap: "10px", position: "relative" }}>
+                            <span style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>
+                              {selectedBulkIds.length} {lang === "en" ? "selected" : "dipilih"}
                             </span>
-                          )}
-                        </span>
-                      </th>
-                      <th style={{ padding: "11px 12px", textAlign: "right", whiteSpace: "nowrap" }}>{t.colActions}</th>
-                    </tr>
+                            <div style={{ position: "relative" }}>
+                              <button
+                                ref={bulkStatusBtnRef}
+                                type="button"
+                                disabled={isLoading}
+                                onClick={() => {
+                                  if (isBulkStatusMenuOpen) {
+                                    setIsBulkStatusMenuOpen(false);
+                                    return;
+                                  }
+                                  const rect = bulkStatusBtnRef.current?.getBoundingClientRect();
+                                  if (rect) {
+                                    setBulkStatusMenuPos({ top: rect.bottom + 6, left: rect.left });
+                                  }
+                                  setIsBulkStatusMenuOpen(true);
+                                }}
+                                style={{
+                                  display: "inline-flex",
+                                  alignItems: "center",
+                                  gap: "6px",
+                                  padding: "5px 12px",
+                                  borderRadius: "8px",
+                                  fontSize: "12px",
+                                  fontWeight: 600,
+                                  background: theme.cardBg,
+                                  color: theme.textPrimary,
+                                  border: `1px solid ${theme.border}`,
+                                  cursor: "pointer",
+                                  boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                                }}
+                              >
+                                <span>{lang === "en" ? "Set status" : "Ubah status"}</span>
+                                <span style={{ fontSize: "10px", opacity: 0.75 }}>▾</span>
+                              </button>
+                            </div>
+                            <button
+                              type="button"
+                              disabled={isLoading}
+                              onClick={() => {
+                                setIsBulkStatusMenuOpen(false);
+                                setBulkDeleteConfirmIds([...selectedBulkIds]);
+                              }}
+                              style={{
+                                display: "inline-flex",
+                                alignItems: "center",
+                                padding: "5px 12px",
+                                borderRadius: "8px",
+                                fontSize: "12px",
+                                fontWeight: 700,
+                                background: theme.cardBg,
+                                color: isDarkMode ? "#F87171" : "#B91C1C",
+                                border: `1px solid ${theme.border}`,
+                                cursor: "pointer",
+                                boxShadow: "0 1px 2px rgba(0,0,0,0.05)",
+                              }}
+                            >
+                              {lang === "en" ? "Delete" : "Hapus"}
+                            </button>
+                          </div>
+                        </th>
+                      </tr>
+                    ) : (
+                      <tr style={{ borderBottom: `1px solid ${theme.border}`, color: theme.textSecondary, fontWeight: 600, fontSize: "11px", letterSpacing: "0.03em", textTransform: "uppercase" }}>
+                        <th style={{ padding: "11px 12px", textAlign: "center", verticalAlign: "middle" }}>
+                          <input
+                            type="checkbox"
+                            aria-label="Select all discounts"
+                            checked={paginatedDiscounts.length > 0 && paginatedDiscounts.every((d) => selectedBulkIds.includes(d.id))}
+                            onChange={handleToggleBulkSelectAll}
+                            style={{ width: "16px", height: "16px", accentColor: "#1A1D20", cursor: "pointer", verticalAlign: "middle" }}
+                          />
+                        </th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colTitleCode}</th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colChannel}</th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colType}</th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colAppliesTo}</th>
+                        <th style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap" }}>{t.colStatus}</th>
+                        <th
+                          onClick={() => {
+                            if (sortBy !== "last_edited") {
+                              setSortBy("last_edited");
+                              setSortOrder("desc");
+                            } else {
+                              setSortOrder((prev) => (prev === "desc" ? "asc" : "desc"));
+                            }
+                          }}
+                          style={{ padding: "11px 12px", textAlign: "left", whiteSpace: "nowrap", cursor: "pointer", userSelect: "none" }}
+                          title={lang === "en" ? "Sort by date (newest/oldest)" : "Urutkan berdasarkan tanggal (terbaru/terlama)"}
+                        >
+                          <span style={{ display: "inline-flex", alignItems: "center", gap: "4px" }}>
+                            {t.colCreated}
+                            {sortBy === "last_edited" && (
+                              <span style={{ fontSize: "10px", color: sortOrder === "desc" ? "#008060" : theme.textSecondary }}>
+                                {sortOrder === "desc" ? "▼" : "▲"}
+                              </span>
+                            )}
+                          </span>
+                        </th>
+                        <th style={{ padding: "11px 12px", textAlign: "right", whiteSpace: "nowrap" }}>{t.colActions}</th>
+                      </tr>
+                    )}
                   </thead>
                   <tbody>
                     {filteredDiscounts.length === 0 ? (
                       <tr>
-                        <td colSpan={7} style={{ textAlign: "center", padding: "40px", color: theme.textSecondary }}>
+                        <td colSpan={8} style={{ textAlign: "center", padding: "40px", color: theme.textSecondary }}>
                           {t.noDiscountsMatch}
                         </td>
                       </tr>
                     ) : (
                       paginatedDiscounts.map((item) => (
-                        <tr key={item.id} style={{ borderBottom: `1px solid ${theme.subtleBorder}` }}>
+                        <tr key={item.id} style={{ borderBottom: `1px solid ${theme.subtleBorder}`, background: selectedBulkIds.includes(item.id) ? (isDarkMode ? "rgba(59, 130, 246, 0.08)" : "#F8FAFC") : "transparent" }}>
+                          <td style={{ padding: "12px", textAlign: "center", verticalAlign: "middle" }}>
+                            <input
+                              type="checkbox"
+                              aria-label={`Select ${item.title || item.code}`}
+                              checked={selectedBulkIds.includes(item.id)}
+                              onChange={() => handleToggleBulkRow(item.id)}
+                              style={{ width: "16px", height: "16px", accentColor: "#1A1D20", cursor: "pointer", verticalAlign: "middle" }}
+                            />
+                          </td>
                           <td style={{ padding: "12px", fontWeight: 600, textAlign: "left", verticalAlign: "middle" }}>
                             <div style={{ color: theme.textPrimary, marginBottom: "4px", fontSize: "13px", wordBreak: "break-word" }}>
                               {cleanPromoTitle(item.cleanTitle || item.title)}
@@ -6244,6 +6846,7 @@ export default function Index() {
                                   </button>
                                 );
                               })()}
+
                             </div>
                           </td>
                         </tr>
@@ -10529,6 +11132,295 @@ export default function Index() {
           title={title}
           viewingProductsDiscount={viewingProductsDiscount}
         />
+        {/* FLOATING SET STATUS DROPDOWN (OUTSIDE TABLE OVERFLOW SO NEVER CLIPPED) */}
+        {isBulkStatusMenuOpen && bulkStatusMenuPos && selectedBulkIds.length > 0 && (
+          <>
+            <div
+              onClick={() => setIsBulkStatusMenuOpen(false)}
+              style={{ position: "fixed", inset: 0, zIndex: 998, background: "transparent" }}
+            />
+            <div
+              style={{
+                position: "fixed",
+                top: `${bulkStatusMenuPos.top}px`,
+                left: `${bulkStatusMenuPos.left}px`,
+                zIndex: 999,
+                minWidth: "225px",
+                background: theme.cardBg,
+                border: `1px solid ${theme.border}`,
+                borderRadius: "12px",
+                boxShadow: "0 12px 28px rgba(0,0,0,0.16)",
+                padding: "6px",
+              }}
+            >
+              <button
+                type="button"
+                onClick={() => handleOpenBulkStatusConfirm("ACTIVE")}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "9px 11px",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: "transparent",
+                  cursor: "pointer",
+                  display: "block",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = theme.tableRowHover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                <div style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>{lang === "en" ? "Active" : "Aktif"}</div>
+                <div style={{ fontSize: "11px", color: theme.textSecondary, marginTop: "2px" }}>
+                  {lang === "en" ? "Live on your storefront" : "Aktif di toko Anda"}
+                </div>
+              </button>
+              <button
+                type="button"
+                onClick={() => handleOpenBulkStatusConfirm("DISABLED")}
+                style={{
+                  width: "100%",
+                  textAlign: "left",
+                  padding: "9px 11px",
+                  borderRadius: "8px",
+                  border: "none",
+                  background: "transparent",
+                  cursor: "pointer",
+                  display: "block",
+                }}
+                onMouseEnter={(e) => (e.currentTarget.style.background = theme.tableRowHover)}
+                onMouseLeave={(e) => (e.currentTarget.style.background = "transparent")}
+              >
+                <div style={{ fontSize: "13px", fontWeight: 600, color: theme.textPrimary }}>{lang === "en" ? "Disabled" : "Nonaktif"}</div>
+                <div style={{ fontSize: "11px", color: theme.textSecondary, marginTop: "2px" }}>
+                  {lang === "en" ? "Hidden from your storefront" : "Disembunyikan dari toko"}
+                </div>
+              </button>
+            </div>
+          </>
+        )}
+
+        {/* BULK SET STATUS CONFIRMATION MODAL (MATCHING POLARIS DESIGN) */}
+        {bulkStatusConfirm && bulkStatusConfirm.ids?.length > 0 && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 1000,
+              background: "rgba(15, 23, 42, 0.45)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "16px",
+            }}
+            onClick={() => { if (!isLoading) setBulkStatusConfirm(null); }}
+          >
+            <div
+              style={{
+                background: theme.cardBg,
+                border: `1px solid ${theme.border}`,
+                borderRadius: "16px",
+                maxWidth: "480px",
+                width: "100%",
+                padding: "20px 24px 22px",
+                boxShadow: "0 20px 44px rgba(0,0,0,0.20)",
+                position: "relative",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <button
+                type="button"
+                aria-label="Close modal"
+                disabled={isLoading}
+                onClick={() => setBulkStatusConfirm(null)}
+                style={{
+                  position: "absolute",
+                  top: "14px",
+                  right: "16px",
+                  width: "28px",
+                  height: "28px",
+                  borderRadius: "50%",
+                  border: "none",
+                  background: "transparent",
+                  color: theme.textSecondary,
+                  fontSize: "18px",
+                  lineHeight: 1,
+                  cursor: "pointer",
+                  display: "flex",
+                  alignItems: "center",
+                  justifyContent: "center",
+                }}
+              >
+                ×
+              </button>
+              <h3 style={{ margin: "0 28px 10px 0", fontSize: "15px", fontWeight: 700, color: theme.textPrimary }}>
+                {bulkStatusConfirm.targetStatus === "ACTIVE"
+                  ? (lang === "en"
+                      ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} active?`
+                      : `Aktifkan ${bulkStatusConfirm.ids.length} promosi?`)
+                  : (lang === "en"
+                      ? `Disable ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""}?`
+                      : `Nonaktifkan ${bulkStatusConfirm.ids.length} promosi?`)}
+              </h3>
+              <p style={{ margin: "0 0 14px 0", fontSize: "13px", color: theme.textSecondary, lineHeight: 1.5 }}>
+                {bulkStatusConfirm.targetStatus === "ACTIVE"
+                  ? (lang === "en"
+                      ? "They go live on your storefront immediately and their discount codes start working."
+                      : "Promosi akan langsung aktif di toko Anda dan kode diskon mulai berlaku.")
+                  : (lang === "en"
+                      ? "They will be hidden from your storefront and their discount codes will stop working."
+                      : "Promosi akan disembunyikan dari toko Anda dan kode diskon berhenti berlaku.")}
+              </p>
+              {bulkStatusConfirm.skippedCount > 0 && (
+                <div
+                  style={{
+                    marginBottom: "18px",
+                    padding: "8px 12px",
+                    borderRadius: "8px",
+                    fontSize: "12px",
+                    background: isDarkMode ? "rgba(245, 158, 11, 0.14)" : "#FFFBEB",
+                    border: `1px solid ${isDarkMode ? "rgba(245, 158, 11, 0.35)" : "#FDE68A"}`,
+                    color: isDarkMode ? "#FCD34D" : "#92400E",
+                  }}
+                >
+                  {bulkStatusConfirm.targetStatus === "ACTIVE"
+                    ? (lang === "en"
+                        ? `ℹ️ ${bulkStatusConfirm.skippedCount} already-active promotion(s) will be skipped.`
+                        : `ℹ️ ${bulkStatusConfirm.skippedCount} promosi yang sudah Aktif akan dilewati.`)
+                    : (lang === "en"
+                        ? `ℹ️ ${bulkStatusConfirm.skippedCount} already-disabled promotion(s) will be skipped.`
+                        : `ℹ️ ${bulkStatusConfirm.skippedCount} promosi yang sudah Nonaktif akan dilewati.`)}
+                </div>
+              )}
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "8px" }}>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => setBulkStatusConfirm(null)}
+                  style={{
+                    background: theme.cardBg,
+                    border: `1px solid ${theme.border}`,
+                    color: theme.textPrimary,
+                    padding: "7px 14px",
+                    borderRadius: "999px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: isLoading ? "not-allowed" : "pointer",
+                    opacity: isLoading ? 0.6 : 1,
+                  }}
+                >
+                  {t.btnCancel}
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={handleConfirmBulkSetStatus}
+                  style={{
+                    background: "#1A1D20",
+                    border: "1px solid #1A1D20",
+                    color: "#FFFFFF",
+                    padding: "7px 16px",
+                    borderRadius: "999px",
+                    fontSize: "12px",
+                    fontWeight: 600,
+                    cursor: isLoading ? "wait" : "pointer",
+                    opacity: isLoading ? 0.85 : 1,
+                    display: "inline-flex",
+                    alignItems: "center",
+                    gap: "6px",
+                    boxShadow: "0 2px 6px rgba(0,0,0,0.18)",
+                  }}
+                >
+                  {isLoading
+                    ? (lang === "en" ? "⏳ Processing..." : "⏳ Memproses...")
+                    : bulkStatusConfirm.targetStatus === "ACTIVE"
+                      ? (lang === "en"
+                          ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} active`
+                          : `Aktifkan ${bulkStatusConfirm.ids.length} promosi`)
+                      : (lang === "en"
+                          ? `Set ${bulkStatusConfirm.ids.length} promotion${bulkStatusConfirm.ids.length > 1 ? "s" : ""} disabled`
+                          : `Nonaktifkan ${bulkStatusConfirm.ids.length} promosi`)}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* BULK DELETE CONFIRMATION MODAL */}
+        {bulkDeleteConfirmIds && bulkDeleteConfirmIds.length > 0 && (
+          <div
+            style={{
+              position: "fixed",
+              inset: 0,
+              zIndex: 1000,
+              background: "rgba(15, 23, 42, 0.55)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              padding: "16px",
+            }}
+            onClick={() => { if (!isLoading) setBulkDeleteConfirmIds(null); }}
+          >
+            <div
+              style={{
+                background: theme.cardBg,
+                border: `1px solid ${theme.border}`,
+                borderRadius: "14px",
+                maxWidth: "420px",
+                width: "100%",
+                padding: "24px",
+                boxShadow: "0 20px 40px rgba(0,0,0,0.22)",
+              }}
+              onClick={(e) => e.stopPropagation()}
+            >
+              <h3 style={{ margin: "0 0 8px 0", fontSize: "16px", fontWeight: 700, color: theme.textPrimary }}>
+                {lang === "en" ? `Delete ${bulkDeleteConfirmIds.length} discount(s)?` : `Hapus ${bulkDeleteConfirmIds.length} diskon terpilih?`}
+              </h3>
+              <p style={{ margin: "0 0 20px 0", fontSize: "13px", color: theme.textSecondary, lineHeight: 1.5 }}>
+                {lang === "en"
+                  ? "This action cannot be undone. Selected discounts will be permanently removed from Shopify."
+                  : "Tindakan ini tidak dapat dibatalkan. Diskon yang dipilih akan dihapus permanen dari Shopify."}
+              </p>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={() => setBulkDeleteConfirmIds(null)}
+                  style={{
+                    background: theme.cardBg,
+                    border: `1px solid ${theme.border}`,
+                    color: theme.textPrimary,
+                    padding: "8px 16px",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    cursor: isLoading ? "not-allowed" : "pointer",
+                    opacity: isLoading ? 0.6 : 1,
+                  }}
+                >
+                  {t.btnCancel}
+                </button>
+                <button
+                  type="button"
+                  disabled={isLoading}
+                  onClick={handleConfirmBulkDelete}
+                  style={{
+                    background: "#DC2626",
+                    border: "none",
+                    color: "#FFFFFF",
+                    padding: "8px 18px",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                    fontWeight: 700,
+                    cursor: isLoading ? "wait" : "pointer",
+                    opacity: isLoading ? 0.85 : 1,
+                  }}
+                >
+                  {isLoading ? (lang === "en" ? "⏳ Deleting..." : "⏳ Menghapus...") : (lang === "en" ? "Delete" : "Hapus")}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
         {/* INVISIBLE CLICK SHIELD WHILE TOP SHOPIFY TOAST SHOWS PROCESSING STATUS */}
         {processingState && (
           <div

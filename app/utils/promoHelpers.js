@@ -46,6 +46,14 @@ export function buildBxgyData(disc, node, isAuto = true) {
 export function formatDiscountDisplayValues(disc, node, isBxgyNode, rawTitle) {
   let valueText = "Diskon";
   let discountType = "percentage";
+  let appCfg = null;
+  if (!isBxgyNode && disc.__typename === "DiscountAutomaticApp" && node?.channelConfigMeta?.value) {
+    try {
+      appCfg = JSON.parse(node.channelConfigMeta.value);
+    } catch {
+      appCfg = null;
+    }
+  }
   if (isBxgyNode) {
     let parsedBxgyCfg = null;
     try {
@@ -63,6 +71,14 @@ export function formatDiscountDisplayValues(disc, node, isBxgyNode, rawTitle) {
       valueText = bxgyPct >= 100 ? "FREE GIFT" : `${bxgyPct}% OFF (Y)`;
     }
     discountType = "percentage";
+  } else if (appCfg && typeof appCfg === "object") {
+    if (String(appCfg.discountType || "").toLowerCase() === "fixed") {
+      discountType = "fixed";
+      valueText = `Rp ${Number(appCfg.value || 0).toLocaleString("id-ID")} OFF`;
+    } else {
+      discountType = "percentage";
+      valueText = `${Math.round(Number(appCfg.value || 0))}% OFF`;
+    }
   } else if (disc.customerGets?.value?.percentage) {
     discountType = "percentage";
     valueText = `${Math.round(disc.customerGets.value.percentage * 100)}% OFF`;
@@ -74,7 +90,13 @@ export function formatDiscountDisplayValues(disc, node, isBxgyNode, rawTitle) {
 
   let targetProducts = [];
   let isAllItems = true;
-  if (disc.customerGets?.items?.products?.nodes?.length) {
+  if (appCfg?.appliesTo === "specific" && Array.isArray(appCfg?.productIds) && appCfg.productIds.length > 0) {
+    isAllItems = false;
+    targetProducts = appCfg.productIds.map((id) => ({
+      id,
+      title: String(id).split("/").pop() || String(id),
+    }));
+  } else if (disc.customerGets?.items?.products?.nodes?.length) {
     isAllItems = false;
     targetProducts = disc.customerGets.items.products.nodes.map((p) => ({
       id: p.id,

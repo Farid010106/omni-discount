@@ -1,0 +1,17 @@
+api_version = "2026-07"
+uid = "b8edfaea-f798-a7c2-accb-f5881b582c7254ee4b94"
+
+[[extensions]]
+name = "t:name"
+handle = "omnipromo-channel-discount"
+type = "function"
+description = "t:description"
+
+  [[extensions.targeting]]
+  target = "cart.lines.discounts.generate.run"
+  input_query = "src/cart_lines_discounts_generate_run.graphql"
+  export = "cart-lines-discounts-generate-run"
+
+  [extensions.build]
+  command = ""
+  path = "dist/function.wasm"
