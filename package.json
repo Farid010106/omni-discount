@@ -11,6 +11,7 @@
     "env": "shopify app env",
     "start": "react-router-serve ./build/server/index.js",
     "worker": "node scripts/worker.mjs",
+    "docker-worker": "node scripts/docker-worker.mjs",
     "docker-start": "node scripts/docker-start.mjs",
     "setup": "prisma generate && prisma migrate deploy",
     "lint": "eslint --ignore-path .gitignore --cache --cache-location ./node_modules/.cache/eslint .",
