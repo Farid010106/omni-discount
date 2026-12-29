@@ -1,7 +1,7 @@
 import { activeSubscriptionCache } from "./promoCache.server.js";
 
 export const PARTNER_API_VERSION = "2026-10";
-export const DEFAULT_APP_HANDLE = "omnipromo-discounts";
+export const DEFAULT_APP_HANDLE = "omnipromo-discounts-1";
 
 export const ACTIVE_SUBSCRIPTION_QUERY = `
 query ActiveSubscription($appId: ID!, $shopId: ID!) {

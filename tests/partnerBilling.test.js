@@ -58,7 +58,7 @@ test("buildPlanSelectionUrl strips .myshopify.com and builds hosted Shopify plan
   );
   assert.equal(
     buildPlanSelectionUrl("cool-shop.myshopify.com"),
-    "https://admin.shopify.com/store/cool-shop/charges/omnipromo-discounts/pricing_plans",
+    "https://admin.shopify.com/store/cool-shop/charges/omnipromo-discounts-1/pricing_plans",
   );
 });
 

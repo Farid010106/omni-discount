@@ -24,6 +24,9 @@ export const loader = async ({ request }) => {
         forceRefresh,
       });
     } catch (err) {
+      if (err instanceof Response) {
+        throw err;
+      }
       console.error("[billing] activeSubscription check failed:", err?.message || err);
       throw new Response(
         "Unable to verify subscription status right now. Please refresh in a moment.",
