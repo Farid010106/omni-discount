@@ -2,9 +2,41 @@ import { Outlet, useLoaderData, useRouteError } from "react-router";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { AppProvider } from "@shopify/shopify-app-react-router/react";
 import { authenticate } from "../shopify.server";
+import {
+  buildPlanSelectionUrl,
+  fetchActiveSubscription,
+  isBillingEnforcementEnabled,
+} from "../utils/partnerBilling.server";
 
 export const loader = async ({ request }) => {
-  await authenticate.admin(request);
+  const { admin, redirect, session } = await authenticate.admin(request);
+
+  if (isBillingEnforcementEnabled()) {
+    const url = new URL(request.url);
+    const forceRefresh =
+      url.searchParams.has("plan_handle") || url.searchParams.has("charge_id");
+
+    let subscription = null;
+    try {
+      subscription = await fetchActiveSubscription({
+        shopDomain: session.shop,
+        admin,
+        forceRefresh,
+      });
+    } catch (err) {
+      console.error("[billing] activeSubscription check failed:", err?.message || err);
+      throw new Response(
+        "Unable to verify subscription status right now. Please refresh in a moment.",
+        { status: 503 },
+      );
+    }
+
+    if (!subscription) {
+      return redirect(buildPlanSelectionUrl(session.shop), {
+        target: "_top",
+      });
+    }
+  }
 
   // eslint-disable-next-line no-undef
   return { apiKey: process.env.SHOPIFY_API_KEY || "" };

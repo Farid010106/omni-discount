@@ -26,6 +26,12 @@ export const activatedValidationShops = new SharedTtlCache({
   maxEntries: Math.max(500, localFallbackLimit),
 });
 
+export const activeSubscriptionCache = new SharedTtlCache({
+  prefix: "omnipromo:billing:",
+  ttlMs: 5 * 60 * 1000,
+  maxEntries: Math.max(500, localFallbackLimit),
+});
+
 /**
  * Invalidates cached order analytics for a shop (e.g. after order webhooks or promo changes).
  * @param {string} shopKey
@@ -46,5 +52,6 @@ export async function purgeShopCaches(shopKey) {
     ordersAnalyticsCache.delete(shopKey),
     checkoutProfilesCache.delete(shopKey),
     activatedValidationShops.delete(shopKey),
+    activeSubscriptionCache.delete(shopKey),
   ]);
 }
