@@ -7,11 +7,15 @@ import {
   fetchActiveSubscription,
   isBillingEnforcementEnabled,
 } from "../utils/partnerBilling.server";
+import { resolvePlanEntitlements } from "../utils/planEntitlements";
 
 export const loader = async ({ request }) => {
   const { admin, redirect, session } = await authenticate.admin(request);
+  const billingEnabled = isBillingEnforcementEnabled();
+  const planSelectionUrl = buildPlanSelectionUrl(session.shop);
+  let planHandle = "pro-plan";
 
-  if (isBillingEnforcementEnabled()) {
+  if (billingEnabled) {
     const url = new URL(request.url);
     const forceRefresh =
       url.searchParams.has("plan_handle") || url.searchParams.has("charge_id");
@@ -35,25 +39,35 @@ export const loader = async ({ request }) => {
     }
 
     if (!subscription) {
-      return redirect(buildPlanSelectionUrl(session.shop), {
+      return redirect(planSelectionUrl, {
         target: "_top",
       });
     }
+
+    planHandle = subscription?.items?.[0]?.handle || "free-plan";
   }
 
+  const plan = resolvePlanEntitlements(planHandle, billingEnabled);
+
   // eslint-disable-next-line no-undef
-  return { apiKey: process.env.SHOPIFY_API_KEY || "" };
+  return {
+    apiKey: process.env.SHOPIFY_API_KEY || "",
+    billingEnabled,
+    planHandle: plan.handle,
+    plan,
+    planSelectionUrl,
+  };
 };
 
 export default function App() {
-  const { apiKey } = useLoaderData();
+  const { apiKey, billingEnabled, planHandle, plan, planSelectionUrl } = useLoaderData();
 
   return (
     <AppProvider embedded apiKey={apiKey}>
       <s-app-nav>
         <s-link href="/app">Home</s-link>
       </s-app-nav>
-      <Outlet />
+      <Outlet context={{ billingEnabled, planHandle, plan, planSelectionUrl }} />
     </AppProvider>
   );
 }

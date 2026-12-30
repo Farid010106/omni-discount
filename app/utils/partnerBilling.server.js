@@ -1,4 +1,5 @@
 import { activeSubscriptionCache } from "./promoCache.server.js";
+import { resolvePlanEntitlements } from "./planEntitlements.js";
 
 export const PARTNER_API_VERSION = "2026-10";
 export const DEFAULT_APP_HANDLE = "omnipromo-discounts-1";
@@ -162,4 +163,72 @@ export async function fetchActiveSubscription({
     await cache.set(normalizedShop, subscription);
   }
   return subscription;
+}
+
+/**
+ * Resolves the shop's active plan entitlements and hosted pricing URL.
+ * When billing enforcement is disabled, grants full Pro entitlements without calling Partner API.
+ *
+ * @param {{
+ *   shopDomain: string,
+ *   admin: { graphql: (query: string) => Promise<{ json: () => Promise<any> }> },
+ *   forceRefresh?: boolean,
+ *   fetchImpl?: typeof fetch,
+ *   env?: NodeJS.ProcessEnv,
+ *   cache?: { get: (k: string) => Promise<any>, set: (k: string, v: any) => Promise<void> } | null,
+ * }} params
+ */
+export async function resolveShopPlan({
+  shopDomain,
+  admin,
+  forceRefresh = false,
+  fetchImpl = fetch,
+  env = process.env,
+  cache,
+}) {
+  const billingEnabled = isBillingEnforcementEnabled(env);
+  const planSelectionUrl = buildPlanSelectionUrl(
+    shopDomain,
+    env.SHOPIFY_APP_HANDLE || undefined,
+  );
+  if (!billingEnabled) {
+    return {
+      billingEnabled: false,
+      subscription: null,
+      planHandle: "pro-plan",
+      plan: resolvePlanEntitlements("pro-plan", false),
+      planSelectionUrl,
+    };
+  }
+  const subscription = await fetchActiveSubscription({
+    shopDomain,
+    admin,
+    forceRefresh,
+    fetchImpl,
+    env,
+    cache,
+  });
+  const planHandle = subscription?.items?.[0]?.handle || (subscription ? "pro-plan" : "free-plan");
+  const plan = resolvePlanEntitlements(planHandle, true);
+  return { billingEnabled: true, subscription, planHandle: plan.handle, plan, planSelectionUrl };
+}
+
+/**
+ * Counts active Shopify discount nodes for tier quota enforcement (only called on capped tiers).
+ * @param {{ graphql: (query: string) => Promise<{ json: () => Promise<any> }> }} admin
+ * @returns {Promise<number>}
+ */
+export async function countActiveShopifyDiscounts(admin) {
+  const res = await admin.graphql(`#graphql
+    query CountActiveDiscounts {
+      discountNodes(first: 100, query: "status:active") {
+        nodes {
+          id
+        }
+      }
+    }
+  `);
+  const json = await res.json();
+  const nodes = json?.data?.discountNodes?.nodes;
+  return Array.isArray(nodes) ? nodes.length : 0;
 }

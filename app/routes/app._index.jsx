@@ -1,5 +1,5 @@
 import { useState, useEffect, useMemo, useRef } from "react";
-import { useFetcher, useLoaderData, useRevalidator } from "react-router";
+import { useFetcher, useLoaderData, useOutletContext, useRevalidator } from "react-router";
 import { useAppBridge, SaveBar } from "@shopify/app-bridge-react";
 import { boundary } from "@shopify/shopify-app-react-router/server";
 import { authenticate } from "../shopify.server";
@@ -29,6 +29,18 @@ import {
   checkoutProfilesCache,
 } from "../utils/promoCache.server";
 import { resolveOrderDiscountCounts } from "../utils/promoOrderTracking.server";
+import {
+  countActiveShopifyDiscounts,
+  resolveShopPlan,
+} from "../utils/partnerBilling.server";
+import {
+  PLAN_ENTITLEMENTS,
+  canActivateMorePromos,
+  canUseChannelRestriction,
+  canUseTemplate,
+  requiredPlanForTemplate,
+  resolvePlanEntitlements,
+} from "../utils/planEntitlements";
 import db from "../db.server";
 
 export { stripPromoChannelPrefix };
@@ -1017,6 +1029,13 @@ export const action = async ({ request }) => {
     const actionShopKey = session?.shop || "_default";
     const formData = await request.formData();
     const actionType = formData.get("actionType")?.toString() || "CREATE_DISCOUNT";
+    let cachedActionPlan = null;
+    const getActionPlan = async () => {
+      if (!cachedActionPlan) {
+        cachedActionPlan = await resolveShopPlan({ shopDomain: actionShopKey, admin });
+      }
+      return cachedActionPlan;
+    };
 
     // 1. DELETE DISCOUNT (HANDLES BOTH CODE & AUTOMATIC DISCOUNTS)
     if (actionType === "DELETE_DISCOUNT") {
@@ -1141,6 +1160,20 @@ export const action = async ({ request }) => {
       if (normalizedItems.length === 0) {
         return { success: true, actionType, targetStatus, count: 0 };
       }
+      if (activate) {
+        const { plan, planSelectionUrl } = await getActionPlan();
+        if (plan.maxActiveDiscounts !== null) {
+          const currentActiveCount = await countActiveShopifyDiscounts(admin);
+          if (!canActivateMorePromos(plan, currentActiveCount, normalizedItems.length)) {
+            return {
+              error: `Your ${plan.name} plan allows up to ${plan.maxActiveDiscounts} active promotions (${currentActiveCount} currently active). Upgrade to activate more.`,
+              upgradeRequired: true,
+              requiredPlan: plan.handle === "free-plan" ? "growth-plan" : "pro-plan",
+              planSelectionUrl,
+            };
+          }
+        }
+      }
       const updatedIds = [];
       let updatedCount = 0;
       let firstError = "";
@@ -1221,6 +1254,20 @@ export const action = async ({ request }) => {
       }
       if (!id.startsWith("gid://shopify/")) {
         return { error: "ID diskon tidak valid atau diskon sudah tidak ada di Shopify." };
+      }
+      if (!isCurrentlyActive) {
+        const { plan, planSelectionUrl } = await getActionPlan();
+        if (plan.maxActiveDiscounts !== null) {
+          const currentActiveCount = await countActiveShopifyDiscounts(admin);
+          if (!canActivateMorePromos(plan, currentActiveCount, 1)) {
+            return {
+              error: `Your ${plan.name} plan allows up to ${plan.maxActiveDiscounts} active promotions. Upgrade to activate more.`,
+              upgradeRequired: true,
+              requiredPlan: plan.handle === "free-plan" ? "growth-plan" : "pro-plan",
+              planSelectionUrl,
+            };
+          }
+        }
       }
 
       const isAuto = id.includes("DiscountAutomaticNode");
@@ -1401,6 +1448,15 @@ export const action = async ({ request }) => {
     // 3. GENERATE BULK CODES (MATCHING KITE MODAL)
     // 3. GENERATE BULK CODES (SAVES REAL REDEEM CODES TO SHOPIFY VIA discountRedeemCodeBulkAdd)
     if (actionType === "GENERATE_BULK_CODES") {
+      const { plan, planSelectionUrl } = await getActionPlan();
+      if (!plan.features.bulkCodes) {
+        return {
+          error: "Bulk discount codes are available on the Pro Plan. Upgrade to unlock.",
+          upgradeRequired: true,
+          requiredPlan: "pro-plan",
+          planSelectionUrl,
+        };
+      }
       const count = Math.min(parseInt(formData.get("count")?.toString() || "10", 10), 1000);
       const prefix = formData.get("prefix")?.toString().trim().toUpperCase() || "";
       const suffix = formData.get("suffix")?.toString().trim().toUpperCase() || "";
@@ -1644,6 +1700,40 @@ export const action = async ({ request }) => {
     const productGidsRaw = formData.get("productGids")?.toString() || "[]";
     const promoTemplate = formData.get("promoTemplate")?.toString() || "";
     const combinedOptionsRaw = formData.get("combinedOptions")?.toString() || "";
+
+    // Enforce Shopify App Pricing tier limits on create/update
+    {
+      const { plan, planSelectionUrl } = await getActionPlan();
+      if (actionType !== "UPDATE_DISCOUNT" && promoTemplate && !canUseTemplate(plan, promoTemplate)) {
+        const reqHandle = requiredPlanForTemplate(promoTemplate);
+        const reqName = PLAN_ENTITLEMENTS[reqHandle]?.name || "Pro";
+        return {
+          error: `This promotion template requires the ${reqName} plan. Upgrade to unlock.`,
+          upgradeRequired: true,
+          requiredPlan: reqHandle,
+          planSelectionUrl,
+        };
+      }
+      if (!canUseChannelRestriction(plan, channel)) {
+        return {
+          error: "Mobile App & Web channel restrictions require the Growth or Pro plan. Upgrade to unlock.",
+          upgradeRequired: true,
+          requiredPlan: "growth-plan",
+          planSelectionUrl,
+        };
+      }
+      if (actionType !== "UPDATE_DISCOUNT" && plan.maxActiveDiscounts !== null && formData.get("mode")?.toString() !== "test") {
+        const currentActiveCount = await countActiveShopifyDiscounts(admin);
+        if (!canActivateMorePromos(plan, currentActiveCount, 1)) {
+          return {
+            error: `Your ${plan.name} plan allows up to ${plan.maxActiveDiscounts} active promotions. Upgrade to create more active offers.`,
+            upgradeRequired: true,
+            requiredPlan: plan.handle === "free-plan" ? "growth-plan" : "pro-plan",
+            planSelectionUrl,
+          };
+        }
+      }
+    }
 
     // Minimum requirement
     const minReqType = formData.get("minReqType")?.toString() || "none";
@@ -2853,6 +2943,26 @@ export default function Index() {
   const shopify = useAppBridge();
   const fetcher = useFetcher();
   const loaderData = useLoaderData();
+  const billingContext = useOutletContext() || {};
+  const currentPlan = billingContext.plan || resolvePlanEntitlements("pro-plan", false);
+  const planSelectionUrl = billingContext.planSelectionUrl || "";
+  const [upgradePrompt, setUpgradePrompt] = useState(null);
+  const openUpgradePrompt = (message, requiredPlanHandle = "pro-plan") => {
+    const reqPlan = PLAN_ENTITLEMENTS[requiredPlanHandle] || PLAN_ENTITLEMENTS["pro-plan"];
+    setUpgradePrompt({
+      message,
+      requiredPlanName: reqPlan.name,
+      requiredPlanPrice: reqPlan.priceMonthlyUsd,
+    });
+  };
+  const openPricingPage = () => {
+    if (!planSelectionUrl) return;
+    try {
+      window.open(planSelectionUrl, "_top");
+    } catch {
+      window.location.href = planSelectionUrl;
+    }
+  };
   const revalidator = useRevalidator();
 
   const storeProducts = loaderData?.products || [];
@@ -4018,7 +4128,9 @@ export default function Index() {
     } else if (fetcher.data?.error) {
       setBulkStatusConfirm(null);
       setBulkDeleteConfirmIds(null);
-      if (!processingState) {
+      if (fetcher.data?.upgradeRequired) {
+        openUpgradePrompt(fetcher.data.error, fetcher.data.requiredPlan || "pro-plan");
+      } else if (!processingState) {
         shopify.toast.show(`⚠️ ${fetcher.data.error}`, { isError: true });
       }
     }
@@ -4084,6 +4196,17 @@ export default function Index() {
 
   // Click on a template from the catalog
   const handleSelectTemplate = (templateKey) => {
+    if (!canUseTemplate(currentPlan, templateKey)) {
+      const reqHandle = requiredPlanForTemplate(templateKey);
+      const reqName = PLAN_ENTITLEMENTS[reqHandle]?.name || "Pro";
+      openUpgradePrompt(
+        lang === "en"
+          ? `This promotion template is available on the ${reqName} plan and above.`
+          : `Template promo ini tersedia mulai paket ${reqName}.`,
+        reqHandle,
+      );
+      return;
+    }
     setIsEditMode(false);
     setEditingDiscountId(null);
     setSelectedTemplateKey(templateKey);
@@ -5724,6 +5847,46 @@ export default function Index() {
                   >
                     <span style={{ fontSize: "7px" }}>●</span> {t.active}
                   </span>
+                  {billingContext.billingEnabled && (
+                    <button
+                      type="button"
+                      onClick={openPricingPage}
+                      title={lang === "en" ? "Manage subscription plan" : "Kelola paket langganan"}
+                      style={{
+                        background:
+                          currentPlan.handle === "pro-plan"
+                            ? isDarkMode
+                              ? "rgba(139, 92, 246, 0.2)"
+                              : "#EDE9FE"
+                            : currentPlan.handle === "growth-plan"
+                              ? isDarkMode
+                                ? "rgba(56, 189, 248, 0.2)"
+                                : "#E0F2FE"
+                              : isDarkMode
+                                ? "#1E293B"
+                                : "#F1F5F9",
+                        color:
+                          currentPlan.handle === "pro-plan"
+                            ? isDarkMode
+                              ? "#C4B5FD"
+                              : "#6D28D9"
+                            : currentPlan.handle === "growth-plan"
+                              ? isDarkMode
+                                ? "#7DD3FC"
+                                : "#0369A1"
+                              : theme.textSecondary,
+                        border: "1px solid transparent",
+                        fontSize: "10px",
+                        fontWeight: 700,
+                        padding: "1px 7px",
+                        borderRadius: "10px",
+                        cursor: "pointer",
+                        letterSpacing: "0.04em",
+                      }}
+                    >
+                      {currentPlan.badge}
+                    </button>
+                  )}
                 </div>
                 <div style={{ fontSize: "11px", color: theme.textSecondary, fontWeight: 400, marginTop: "1px" }}>
                   {shopInfo?.name ? `${shopInfo.name} • ${t.subtitle}` : t.subtitle}
@@ -5770,6 +5933,15 @@ export default function Index() {
               <button
                 type="button"
                 onClick={() => {
+                  if (!currentPlan.features.analytics) {
+                    openUpgradePrompt(
+                      lang === "en"
+                        ? "Order Analytics is available on the Pro Plan. Upgrade to unlock full redemption insights."
+                        : "Order Analytics tersedia di paket Pro. Upgrade untuk membuka laporan performa promo.",
+                      "pro-plan",
+                    );
+                    return;
+                  }
                   setActiveTab("analytics");
                   try { revalidator?.revalidate(); } catch (e) { }
                 }}
@@ -6067,6 +6239,15 @@ export default function Index() {
                 <button
                   type="button"
                   onClick={() => {
+                    if (!currentPlan.features.bulkCodes) {
+                      openUpgradePrompt(
+                        lang === "en"
+                          ? "Bulk discount codes generation is available on the Pro Plan."
+                          : "Pembuatan kode diskon massal (Bulk codes) tersedia di paket Pro.",
+                        "pro-plan",
+                      );
+                      return;
+                    }
                     setGeneratedCodesResult(null);
                     setIsBulkModalOpen(true);
                   }}
@@ -11416,6 +11597,83 @@ export default function Index() {
                   }}
                 >
                   {isLoading ? (lang === "en" ? "⏳ Deleting..." : "⏳ Menghapus...") : (lang === "en" ? "Delete" : "Hapus")}
+                </button>
+              </div>
+            </div>
+          </div>
+        )}
+        {/* UPGRADE PLAN MODAL */}
+        {upgradePrompt && (
+          <div
+            role="dialog"
+            aria-modal="true"
+            onClick={() => setUpgradePrompt(null)}
+            style={{
+              position: "fixed",
+              inset: 0,
+              background: "rgba(15, 23, 42, 0.55)",
+              display: "flex",
+              alignItems: "center",
+              justifyContent: "center",
+              zIndex: 99999,
+              padding: "16px",
+            }}
+          >
+            <div
+              onClick={(e) => e.stopPropagation()}
+              style={{
+                background: theme.cardBg,
+                border: `1px solid ${theme.border}`,
+                borderRadius: "14px",
+                padding: "24px",
+                maxWidth: "440px",
+                width: "100%",
+                boxShadow: "0 20px 50px rgba(0,0,0,0.3)",
+              }}
+            >
+              <div style={{ fontSize: "17px", fontWeight: 700, color: theme.textPrimary, marginBottom: "8px" }}>
+                {lang === "en" ? `Upgrade to ${upgradePrompt.requiredPlanName}` : `Upgrade ke paket ${upgradePrompt.requiredPlanName}`}
+              </div>
+              <div style={{ fontSize: "13px", color: theme.textSecondary, lineHeight: 1.5, marginBottom: "18px" }}>
+                {upgradePrompt.message}{" "}
+                {upgradePrompt.requiredPlanPrice > 0 && (
+                  <span style={{ fontWeight: 600, color: theme.textPrimary }}>
+                    (${upgradePrompt.requiredPlanPrice}/month, 7-day free trial)
+                  </span>
+                )}
+              </div>
+              <div style={{ display: "flex", justifyContent: "flex-end", gap: "10px" }}>
+                <button
+                  type="button"
+                  onClick={() => setUpgradePrompt(null)}
+                  style={{
+                    background: "transparent",
+                    border: `1px solid ${theme.border}`,
+                    color: theme.textPrimary,
+                    padding: "8px 14px",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                    fontWeight: 600,
+                    cursor: "pointer",
+                  }}
+                >
+                  {lang === "en" ? "Maybe later" : "Nanti saja"}
+                </button>
+                <button
+                  type="button"
+                  onClick={openPricingPage}
+                  style={{
+                    background: "#008060",
+                    border: "none",
+                    color: "#FFFFFF",
+                    padding: "8px 16px",
+                    borderRadius: "8px",
+                    fontSize: "13px",
+                    fontWeight: 700,
+                    cursor: "pointer",
+                  }}
+                >
+                  {lang === "en" ? "View plans" : "Lihat paket"}
                 </button>
               </div>
             </div>
